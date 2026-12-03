@@ -1,0 +1,50 @@
+name: Deploy to Cloudflare
+
+on:
+  push:
+    branches: [test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-deploy-test
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      # NEXT_PUBLIC_* 在构建期内联，按需在仓库 Variables 里配置
+      NEXT_PUBLIC_SELF_HOSTED_MODE: ${{ vars.NEXT_PUBLIC_SELF_HOSTED_MODE }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+      NEXT_PUBLIC_IMAGE_GEN_PROXY_URL: ${{ vars.NEXT_PUBLIC_IMAGE_GEN_PROXY_URL }}
+      NEXT_PUBLIC_DEFAULT_NETEASE_API_BASE: ${{ vars.NEXT_PUBLIC_DEFAULT_NETEASE_API_BASE }}
+      NEXT_PUBLIC_LEGACY_NETEASE_API_BASES: ${{ vars.NEXT_PUBLIC_LEGACY_NETEASE_API_BASES }}
+      NEXT_PUBLIC_NETEASE_REAL_IP: ${{ vars.NEXT_PUBLIC_NETEASE_REAL_IP }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build OpenNext worker
+        run: npm run cf:build
+
+      - name: Deploy with Wrangler
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy

@@ -64,6 +64,27 @@ NEXT_PUBLIC_SELF_HOSTED_MODE=true
 
 4. 部署完成后打开站点，按「首次使用」配置即可。
 
+## 部署到 Cloudflare Workers
+
+仓库已内置 OpenNext + Wrangler 配置（`wrangler.jsonc`、`open-next.config.ts`）和两条 GitHub Actions：
+
+- `Auto merge main into test`：`main` 有推送时自动把 `main` 合并进 `test`；
+- `Deploy to Cloudflare`：`test` 有推送或手动触发时构建并部署到 Cloudflare Workers。
+
+首次部署步骤：
+
+1. 在仓库 **Settings → Secrets and variables → Actions** 添加：
+   - `CLOUDFLARE_API_TOKEN`：Cloudflare API Token，至少需要 *Edit Cloudflare Workers* 权限；
+   - `CLOUDFLARE_ACCOUNT_ID`：Cloudflare 账号 ID；
+   - 可选 `AUTO_MERGE_TOKEN`：有 `repo` 权限的 PAT。不配置时使用默认 `GITHUB_TOKEN` 合并，并会自动派发一次部署。
+2. 在 **Settings → Variables** 按需配置 `NEXT_PUBLIC_*`（如 `NEXT_PUBLIC_SELF_HOSTED_MODE=true`），这些变量会在构建期内联进产物。
+3. 服务端密钥（`SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY`、`ACCOUNT_GATE_SECRET` 等）不要放进仓库，用 `npx wrangler secret put <变量名>` 写入 Worker，或在 Cloudflare 控制台 *Workers → 设置 → 变量和密钥* 添加。
+4. 合并/推送 `test` 后即可在 Actions 里查看部署；也可以在本地执行 `npm run cf:deploy`。
+
+本地预览 Cloudflare 运行时：`npm run cf:preview`。
+
+> 说明：`public/` 里的字体、模型等静态资源较多，首次上传耗时较长；Cloudflare 对单文件大小和文件数量有上限，若超出请改用 R2 或 CDN 托管大文件。
+
 ## 环境变量总表
 
 除 `NEXT_PUBLIC_SELF_HOSTED_MODE` 外全部可选，不填时对应功能自动隐藏或停用。

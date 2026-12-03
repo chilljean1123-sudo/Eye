@@ -1,0 +1,60 @@
+name: Auto merge main into test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: auto-merge-main-to-test
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # 配置 AUTO_MERGE_TOKEN（PAT）后，push 会正常触发部署工作流；
+          # 未配置时使用 GITHUB_TOKEN，并在合并后手动派发部署。
+          token: ${{ secrets.AUTO_MERGE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Merge main into test
+        env:
+          AUTO_MERGE_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git fetch origin main
+          if git ls-remote --exit-code --heads origin test >/dev/null 2>&1; then
+            git checkout -B test origin/test
+          else
+            echo "test 分支不存在，从 main 创建"
+            git checkout -B test origin/main
+            git push origin test
+            exit 0
+          fi
+
+          if git merge-base --is-ancestor origin/main HEAD; then
+            echo "test 已包含 main，无需合并"
+            exit 0
+          fi
+
+          # 有冲突时这里会失败，需要人工解决后重新推送 main
+          git merge --no-ff origin/main -m "chore: auto-merge main into test"
+          git push origin test
+
+          if [ -z "${AUTO_MERGE_TOKEN:-}" ]; then
+            # 用 GITHUB_TOKEN 推送不会触发 push 工作流，这里显式派发一次部署
+            gh workflow run cloudflare-deploy.yml --ref test
+          fi

@@ -23,7 +23,10 @@ import {
 } from "./tool-storage";
 import { executeCustomAppToolCall } from "./custom-app-tool-runtime";
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
-import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
+import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
+import { checkQueryCooldown, describeStatusByFocus, filterStatusBySwitches, hasPerceptionBridge, loadPerceptionConfig, loadPerceptionStatus, markQueryPerformed } from "./perception";
+import { notifyDeviceAction, runDeviceAction } from "./device-action";
+import { formatEventTime, hasCalendarBridge, hasCalendarReadPermission, hasCalendarWritePermission, insertSystemCalendarEvent, loadSystemCalendarConfig, readSystemCalendarEvents } from "./system-calendar";
 import { bridgeConnection, loadBridgeDataItems, loadBridgeShortcutActions, readAllBridgeStateSnapshots, readBridgeStateSnapshot } from "./reality-bridge/storage";
 import { createShortcutCommand, deliverShortcutCommand, waitForShortcutCommand } from "./shortcut-command-client";
 import { loadMemoryEntriesByType, saveMemoryEntry } from "./memory-storage";
@@ -790,6 +793,11 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (isToolboxManagementToolName(call.name)) return executeToolboxManagementTool(call);
     if (call.name === "发送文件") return executeSendFileTool(call);
     if (call.name === "角色电脑") return executeAgentComputerTool(call, context);
+    // 原生设备能力必须优先于用户自定义现实桥动作，避免同名动作遮蔽内置工具。
+    if (call.name === "查看手机状态") return executePerceptionReadTool(call, context);
+    if (call.name === "操作手机设备") return executeDeviceActionTool(call, context);
+    if (call.name === "查看系统日程") return executeSystemCalendarReadTool(call);
+    if (call.name === "写入系统日历") return executeSystemCalendarWriteTool(call);
     if (isRealityBridgeToolName(call.name)) return executeRealityBridgeTool(call, context);
     if (call.name === "稍后主动联系" || call.name === "设置定时醒来") return executeTimedWakeTool(call, context);
 
@@ -808,6 +816,74 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     }
 
     return executeMemoryWriteTool(call.args, capability, context);
+}
+
+async function executePerceptionReadTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    const capability = getInternalCapability(PERCEPTION_READ_CAPABILITY_ID);
+    if (!capability?.enabled || capability.mode === "off") {
+        return { name: call.name, success: false, error: "「查看手机状态」能力未启用（工具箱 → 内置能力）", userNotice: "查看手机状态能力未启用", continueConversation: false, persistToHistory: false };
+    }
+    const config = loadPerceptionConfig();
+    if (!config.enabled) return { name: call.name, success: false, error: "感知功能未开启（设置 → 感知）" };
+    const cooldown = checkQueryCooldown(context?.characterId || "");
+    if (!cooldown.allowed) return { name: call.name, success: true, data: `你刚刚已经看过 TA 的手机了（${cooldown.remainingSeconds} 秒内不必再看）。用上次看到的信息继续就好，不要连查。` };
+    const status = loadPerceptionStatus();
+    if (!status.at) return { name: call.name, success: false, error: hasPerceptionBridge() ? "还没采集到手机状态，稍后再试。" : "当前环境读不到真实手机状态（需要在安卓 App 内，且壳版本支持）。" };
+    const text = describeStatusByFocus(filterStatusBySwitches(status, config), typeof call.args?.focus === "string" ? call.args.focus : "");
+    if (!text) return { name: call.name, success: true, data: "现在读不到具体信息（可能相关能力被关掉了）。" };
+    markQueryPerformed(context?.characterId || "");
+    return { name: call.name, success: true, data: text, userNotice: "看了看你的手机" };
+}
+
+async function executeDeviceActionTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    const capability = getInternalCapability(DEVICE_ACTION_CAPABILITY_ID);
+    if (!capability?.enabled || capability.mode === "off") {
+        return { name: call.name, success: false, error: "「操作手机设备」能力未启用（工具箱 → 内置能力）", userNotice: "操作手机设备能力未启用", continueConversation: false, persistToHistory: false };
+    }
+    const outcome = runDeviceAction(call.args || {});
+    if (!outcome.ok) return { name: call.name, success: false, error: outcome.reason || "设备动作执行失败", userNotice: outcome.reason || "设备动作执行失败" };
+    try {
+        const character = context?.characterId ? loadCharacters().find(c => c.id === context.characterId) : undefined;
+        notifyDeviceAction({ sessionId: context?.sessionId, characterName: character?.name, avatar: character?.avatar ?? null, message: outcome.message || "已执行", action: outcome.action || "" });
+    } catch (error) { console.warn("[设备动作] 反馈通知失败", error); }
+    return { name: call.name, success: true, data: outcome.message || "已执行", userNotice: outcome.message || "已执行" };
+}
+
+async function executeSystemCalendarReadTool(call: ToolCall): Promise<ToolResult> {
+    const capability = getInternalCapability(SYSTEM_CALENDAR_CAPABILITY_ID);
+    if (!capability?.enabled || capability.mode === "off") return { name: call.name, success: false, error: "「系统日历」能力未启用（工具箱 → 内置能力）", userNotice: "系统日历能力未启用", continueConversation: false, persistToHistory: false };
+    if (!hasCalendarBridge()) return { name: call.name, success: false, error: "当前 App 版本不支持读日历，需要更新安卓壳" };
+    if (!loadSystemCalendarConfig().readEnabled) return { name: call.name, success: false, error: "TA 还没有开启「读取日程」（设置 → 系统日历）" };
+    if (!hasCalendarReadPermission()) return { name: call.name, success: false, error: "还没有读取日历的权限，需要 TA 去设置里授权" };
+    const ahead = Number(call.args?.daysAhead), back = Number(call.args?.daysBack);
+    const events = readSystemCalendarEvents(Number.isFinite(ahead) ? Math.max(1, Math.min(60, Math.round(ahead))) : 7, Number.isFinite(back) ? Math.max(0, Math.min(60, Math.round(back))) : 0);
+    if (!events.length) return { name: call.name, success: true, data: "这段时间 TA 的日历里没有安排。" };
+    return { name: call.name, success: true, data: `TA 的日程（共 ${events.length} 条）：\n${events.map(event => `- ${formatEventTime(event)} ${event.title}${event.location ? ` @ ${event.location}` : ""}`).join("\n")}`, userNotice: "看了看你的日程" };
+}
+
+async function executeSystemCalendarWriteTool(call: ToolCall): Promise<ToolResult> {
+    const capability = getInternalCapability(SYSTEM_CALENDAR_CAPABILITY_ID);
+    if (!capability?.enabled || capability.mode === "off") return { name: call.name, success: false, error: "「系统日历」能力未启用（工具箱 → 内置能力）", userNotice: "系统日历能力未启用", continueConversation: false, persistToHistory: false };
+    if (!hasCalendarBridge()) return { name: call.name, success: false, error: "当前 App 版本不支持写日历，需要更新安卓壳" };
+    if (!loadSystemCalendarConfig().writeEnabled) return { name: call.name, success: false, error: "TA 还没有开启「写入日程」（设置 → 系统日历）" };
+    if (!hasCalendarWritePermission()) return { name: call.name, success: false, error: "还没有写入日历的权限，需要 TA 去设置里授权" };
+    const title = String(call.args?.title ?? "").trim(), date = String(call.args?.date ?? "").trim();
+    if (!title || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return { name: call.name, success: false, error: "需要合法的 title 和 YYYY-MM-DD 格式 date 参数" };
+    const [, ys, ms, ds] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)!;
+    const year = Number(ys), month = Number(ms), day = Number(ds);
+    const startTime = String(call.args?.startTime ?? "").trim(), endTime = String(call.args?.endTime ?? "").trim();
+    let allDay = true, startMillis = 0, endMillis = 0;
+    if (startTime || endTime) {
+        const parse = (value: string) => /^(\d{1,2}):(\d{2})$/.exec(value);
+        const sm = parse(startTime), em = parse(endTime);
+        if (!sm || !em) return { name: call.name, success: false, error: "开始和结束时间要一起给，格式 HH:MM" };
+        const start = new Date(year, month - 1, day, Number(sm[1]), Number(sm[2])), end = new Date(year, month - 1, day, Number(em[1]), Number(em[2]));
+        if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) return { name: call.name, success: false, error: "时间不合法或结束时间必须晚于开始时间" };
+        allDay = false; startMillis = start.getTime(); endMillis = end.getTime();
+    }
+    const result = insertSystemCalendarEvent({ title, allDay, year, month, day, startMillis, endMillis, description: String(call.args?.note ?? "").trim() });
+    if (!result.ok) return { name: call.name, success: false, error: result.needPermission ? "还没有写入日历的权限，需要 TA 去设置里授权" : result.reason, userNotice: "没能写进日历" };
+    return { name: call.name, success: true, data: `已写进 TA 的系统日历：${allDay ? date : `${date} ${startTime}-${endTime}`}「${title}」，到点系统会提醒 TA。`, userNotice: `已把「${title}」记进 TA 的日历` };
 }
 
 function isRealityBridgeToolName(name: string): boolean {
@@ -2645,9 +2721,9 @@ type NoteWallCommentResponse = {
 
 async function noteWallFetchJson<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
     const response = await fetch(input, init);
-    const data = await response.json().catch(() => ({}));
+    const data = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok || data?.ok === false) {
-        throw new Error(data?.error || `HTTP ${response.status}`);
+        throw new Error(typeof data?.error === "string" ? data.error : `HTTP ${response.status}`);
     }
     return data as T;
 }

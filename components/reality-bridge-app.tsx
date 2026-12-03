@@ -484,8 +484,9 @@ export function RealityBridgeApp({ onClose, onNotice }: {
       : fetch("/api/push/bridge-config", { credentials: "include" });
     void request
       .then(response => response.ok ? response.json() : null)
-      .then((data: { ok?: boolean; bridgeToken?: string } | null) => {
-        if (!cancelled && data?.ok && data.bridgeToken) setBridgeToken(data.bridgeToken);
+      .then((data: unknown) => {
+        const value = data && typeof data === "object" ? data as { ok?: boolean; bridgeToken?: string } : null;
+        if (!cancelled && value?.ok && value.bridgeToken) setBridgeToken(value.bridgeToken);
       })
       .catch(() => undefined);
     return () => { cancelled = true; };

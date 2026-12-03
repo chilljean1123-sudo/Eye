@@ -222,6 +222,7 @@ export type NovelAiPreset = {
 
 export type NovelAiSettings = {
     apiKey: string;
+    requestMode?: ImageGenerationRequestMode;
     activePresetId: string;
     presets: NovelAiPreset[];
 };
@@ -237,13 +238,19 @@ export type ImageGenerationSettings = {
     size: string;
     quality: string;
     extraPrompt: string;
+    referenceImageMode?: "multi" | "collage" | "current";
     openaiPresets?: OpenAiImagePreset[];
     activeOpenAiPresetId?: string;
     // NovelAI 模式配置
     novelai?: NovelAiSettings;
     characterReferences: Record<string, {
-        assetId: string;
+        assetId?: string;
         updatedAt: number;
+        featurePrompt?: string;
+        novelAiFeaturePromptEnabled?: boolean;
+        enabled?: boolean;
+        selfieOnly?: boolean;
+        faceCrop?: { x: number; y: number; size: number };
     }>;
     imageHosting: ImageHostingSettings;
 };
@@ -288,6 +295,7 @@ export const CONTENT_APP_LABELS: Record<ContentAppId, string> = {
 // Binding slot — config selections for a given scope
 export type BindingSlot = {
     apiConfigId?: string;
+    imageConfigId?: string;
     voiceConfigId?: string;
     presetId?: string;
     userIdentityId?: string;

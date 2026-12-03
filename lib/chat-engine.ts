@@ -2,6 +2,7 @@
 
 import { createSseJsonParser } from "./sse-json";
 import { maybeAppendShortcutCapability } from "./offline-shortcut-capability";
+import { maybeBuildStatusInjection } from "./perception/describe";
 import { loadCharacters } from "./character-storage";
 import { buildScreenEffectPromptHint } from "./chat-screen-effects";
 import { emitChatPluginEvent, runChatPluginTransform } from "./chat-plugin-hooks";
@@ -1994,6 +1995,10 @@ export async function buildChatPromptMessages(
         });
     }
     appendEmptyGenerateGuardMessage(llmMessages, config, historyForPrompt);
+
+    // 感知状态只作为本轮系统背景注入，不写入聊天历史；普通浏览器没有原生桥时自动为空。
+    const perceptionInjection = maybeBuildStatusInjection();
+    if (perceptionInjection) llmMessages.push({ role: "system", content: perceptionInjection });
 
     return { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled };
 }

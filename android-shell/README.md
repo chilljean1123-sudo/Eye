@@ -25,12 +25,12 @@
    `SHELL_SITE_URL`，值为你的 HTTPS 站点地址。手动运行工作流时也可以临时填写
    `site_url`，它会覆盖仓库变量。
 2. GitHub 仓库页 → **Actions** → **Build Android Shell APK** → **Run workflow**。
-   （改动 `android-shell/**` 并推到 main 也会自动触发。）
+   （改动 `android-shell/**` 并推到 `test` 也会自动触发。）
 3. 跑完后在该次运行的 **Artifacts** 里下载：
    - `float-shell-debug` —— debug 签名，**下载即可直接安装**，日常自用选这个；
-   - `float-shell-release` —— 未配置签名密钥时是未签名包（装不了），配置后是正式签名包。
+   - `float-shell-release-signed` —— 使用仓库固定 Release 密钥签名，可用于安装和后续升级。
 
-### 正式签名（可选，想长期分发再做）
+### 正式签名
 
 本地生成一个密钥库（一次性）：
 
@@ -49,8 +49,8 @@ base64 -w0 shell.keystore   # 得到一长串 base64
 | `SHELL_KEY_ALIAS` | `floatshell`（或你起的别名） |
 | `SHELL_KEY_PASSWORD` | 密钥密码 |
 
-之后每次构建的 release 包即为已签名版。注意：debug 包和 release 包
-签名不同，互相覆盖安装前要先卸载旧的。
+仓库已配置这四项 Secret，之后每次构建都会生成已签名的 debug / release 包。
+两种包共用同一把密钥，可以互相覆盖安装，不需要因为签名不同而卸载旧包。
 
 ## 安装与首次设置
 

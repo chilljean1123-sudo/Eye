@@ -64,6 +64,22 @@ NEXT_PUBLIC_SELF_HOSTED_MODE=true
 
 4. 部署完成后打开站点，按「首次使用」配置即可。
 
+## 部署到 Cloudflare Workers
+
+仓库已包含基于 vinext 的 Cloudflare Workers 配置，原有 Next.js 构建方式仍然保留。
+首次部署前先登录 Cloudflare，然后执行：
+
+```bash
+npm ci
+npx cf auth login
+npm run build:vinext
+npm run deploy:vinext
+```
+
+Cloudflare 构建默认使用 `NEXT_PUBLIC_SELF_HOSTED_MODE=true`，个人自部署不需要账号门禁。
+如果通过 CI 部署，请提供 `CLOUDFLARE_API_TOKEN`；Supabase、Resend 等可选密钥继续在
+Cloudflare 项目的环境变量中配置，不要提交到仓库。
+
 ## 环境变量总表
 
 除 `NEXT_PUBLIC_SELF_HOSTED_MODE` 外全部可选，不填时对应功能自动隐藏或停用。

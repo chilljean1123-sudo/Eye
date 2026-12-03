@@ -3,8 +3,11 @@
  * Uses a minimal approach: create SVG, convert to PNG via sharp or canvas.
  * Since we may not have sharp/canvas, we'll create SVG files that browsers can use.
  */
-const fs = require("fs");
-const path = require("path");
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 
 function generateSVG(size) {
   const phoneW = size * 0.32;
@@ -53,7 +56,7 @@ function generateSVG(size) {
 </svg>`;
 }
 
-const publicDir = path.join(__dirname, "..", "public");
+const publicDir = path.join(scriptDir, "..", "public");
 
 fs.writeFileSync(path.join(publicDir, "icon-192.svg"), generateSVG(192));
 fs.writeFileSync(path.join(publicDir, "icon-512.svg"), generateSVG(512));

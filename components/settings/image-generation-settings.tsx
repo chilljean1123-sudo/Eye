@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import { AlertCircle, Camera, ChevronDown, Image, Info, Plus, RefreshCw, Sparkles, Trash2, Upload } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { AlertCircle, Camera, ChevronDown, Image, Info, Plus, RefreshCw, ScanFace, Sparkles, Trash2, Upload } from "lucide-react";
 import type { ImageGenerationSettings as ImageGenerationSettingsType, NovelAiPreset, OpenAiImagePreset } from "@/lib/settings-types";
 import {
     DEFAULT_IMAGE_GENERATION_SETTINGS,
@@ -12,15 +12,18 @@ import {
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 import { getChatImageFromIndexedDB, saveChatImageToIndexedDB } from "@/lib/chat-asset-storage";
+import { fileToUserAvatarDataUrl } from "@/lib/user-avatar-image";
 import {
     fetchImageGenerationModels,
     fetchNovelAiModels,
     filterLikelyImageModels,
     generateImageFromConfiguredApi,
+    loadImageGenerationCallRecords,
+    clearImageGenerationCallRecords,
 } from "@/lib/image-generation-service";
 import { Alert } from "@/components/ui/feedback";
 import { Input, Select, Textarea, Toggle } from "@/components/ui/form";
-import { ConfirmDialog } from "@/components/ui/modal";
+import { ConfirmDialog, ContentDialog } from "@/components/ui/modal";
 import {
     NOVELAI_COMMON_MODELS,
     NOVELAI_NOISE_SCHEDULE_OPTIONS,
@@ -67,6 +70,22 @@ export function ImageGenerationSettings() {
     const [settings, setSettings] = useState<ImageGenerationSettingsType>(DEFAULT_IMAGE_GENERATION_SETTINGS);
     const [characters, setCharacters] = useState<Character[]>([]);
     const [referencePreviews, setReferencePreviews] = useState<Record<string, string>>({});
+    const [userReferencePreview, setUserReferencePreview] = useState<string | null>(null);
+    const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
+    const [cropCharacterId, setCropCharacterId] = useState<string | null>(null);
+    const [cropDraft, setCropDraft] = useState({ x: 0.27, y: 0.12, size: 0.46 });
+    const [cropViewport, setCropViewport] = useState({ width: 0, height: 0 });
+    const cropContainerRef = useRef<HTMLDivElement | null>(null);
+    const cropDragRef = useRef<{ pointerId: number; startX: number; startY: number; cropX: number; cropY: number } | null>(null);
+    const characterListRef = useRef<HTMLDivElement | null>(null);
+    const characterScrollDragRef = useRef<{
+        pointerId: number;
+        startY: number;
+        startScrollTop: number;
+        maxScroll: number;
+        maxThumbTravel: number;
+    } | null>(null);
+    const [characterScrollMetrics, setCharacterScrollMetrics] = useState({ scrollTop: 0, clientHeight: 0, scrollHeight: 0 });
     const [models, setModels] = useState<string[]>([]);
     const [isFetchingModels, setIsFetchingModels] = useState(false);
     const [naiModels, setNaiModels] = useState<string[]>(NOVELAI_COMMON_MODELS);
@@ -77,6 +96,7 @@ export function ImageGenerationSettings() {
     const [testPreviewUrl, setTestPreviewUrl] = useState<string | null>(null);
     const [pendingDeletePresetId, setPendingDeletePresetId] = useState<string | null>(null);
     const [pendingDeleteOpenAiPresetId, setPendingDeleteOpenAiPresetId] = useState<string | null>(null);
+    const [imageCallRecords, setImageCallRecords] = useState(loadImageGenerationCallRecords);
     const openaiPresets = useMemo<OpenAiImagePreset[]>(() => (
         settings.openaiPresets?.length ? settings.openaiPresets : [{
             id: "preset_openai_default",
@@ -96,18 +116,45 @@ export function ImageGenerationSettings() {
     const activeOpenAiPreset = openaiPresets.find(p => p.id === activeOpenAiPresetId) || openaiPresets[0];
 
     useEffect(() => {
+        const refresh = () => setImageCallRecords(loadImageGenerationCallRecords());
+        window.addEventListener("image-generation-diagnostics-updated", refresh);
+        refresh();
+        return () => window.removeEventListener("image-generation-diagnostics-updated", refresh);
+    }, []);
+
+    useEffect(() => {
         // Sync the ratio hint to the saved size on load, so the hint is present
         // by default (not only after the user manually switches the size).
         const loaded = loadImageGenerationSettings();
-        const syncedExtra = withRatioHint(loaded.extraPrompt, loaded.size);
-        if (syncedExtra !== loaded.extraPrompt) {
-            const next = { ...loaded, extraPrompt: syncedExtra };
+        const loadedPresets = loaded.openaiPresets?.length ? loaded.openaiPresets : [{
+            id: "preset_openai_default",
+            name: "默认方案",
+            requestMode: loaded.requestMode,
+            apiKey: loaded.apiKey,
+            baseUrl: loaded.baseUrl,
+            model: loaded.model,
+            size: loaded.size,
+            quality: loaded.quality,
+            extraPrompt: loaded.extraPrompt,
+        } satisfies OpenAiImagePreset];
+        const loadedActiveId = loaded.activeOpenAiPresetId && loadedPresets.some(preset => preset.id === loaded.activeOpenAiPresetId)
+            ? loaded.activeOpenAiPresetId
+            : loadedPresets[0].id;
+        const loadedActivePreset = loadedPresets.find(preset => preset.id === loadedActiveId) || loadedPresets[0];
+        const syncedExtra = withRatioHint(loadedActivePreset.extraPrompt, loadedActivePreset.size);
+        if (syncedExtra !== loadedActivePreset.extraPrompt) {
+            const nextPresets = loadedPresets.map(preset => preset.id === loadedActiveId
+                ? { ...preset, extraPrompt: syncedExtra }
+                : preset);
+            const next = { ...loaded, openaiPresets: nextPresets, activeOpenAiPresetId: loadedActiveId, extraPrompt: syncedExtra };
             saveImageGenerationSettings(next);
             setSettings(next);
         } else {
             setSettings(loaded);
         }
-        setCharacters(loadCharacters());
+        const loadedCharacters = loadCharacters();
+        setCharacters(loadedCharacters);
+        setSelectedCharacterId(loadedCharacters[0]?.id || null);
     }, []);
 
     useEffect(() => {
@@ -128,10 +175,37 @@ export function ImageGenerationSettings() {
     }, [settings.characterReferences]);
 
     useEffect(() => {
+        let cancelled = false;
+        const assetId = settings.characterReferences?.["__user__"]?.assetId;
+        if (!assetId) { setUserReferencePreview(null); return; }
+        void getChatImageFromIndexedDB(assetId).then(dataUrl => { if (!cancelled) setUserReferencePreview(dataUrl); });
+        return () => { cancelled = true; };
+    }, [settings.characterReferences]);
+
+    useEffect(() => {
         return () => {
             if (testPreviewUrl) URL.revokeObjectURL(testPreviewUrl);
         };
     }, [testPreviewUrl]);
+
+    const syncCharacterScrollMetrics = useCallback(() => {
+        const list = characterListRef.current;
+        if (!list) return;
+        setCharacterScrollMetrics({
+            scrollTop: list.scrollTop,
+            clientHeight: list.clientHeight,
+            scrollHeight: list.scrollHeight,
+        });
+    }, []);
+
+    useEffect(() => {
+        const frame = window.requestAnimationFrame(syncCharacterScrollMetrics);
+        window.addEventListener("resize", syncCharacterScrollMetrics);
+        return () => {
+            window.cancelAnimationFrame(frame);
+            window.removeEventListener("resize", syncCharacterScrollMetrics);
+        };
+    }, [characters, syncCharacterScrollMetrics]);
 
     const persist = useCallback((next: ImageGenerationSettingsType) => {
         setSettings(next);
@@ -174,17 +248,19 @@ export function ImageGenerationSettings() {
         const activePreset = presets.find(p => p.id === nai?.activePresetId) || presets[0];
         return {
             apiKey: nai?.apiKey || "",
+            requestMode: nai?.requestMode || settings.requestMode,
             activePresetId: activePreset.id,
             presets,
             activePreset,
         };
-    }, [settings.novelai]);
+    }, [settings.novelai, settings.requestMode]);
 
     const updateNovelAi = useCallback((patch: Partial<import("@/lib/settings-types").NovelAiSettings>) => {
         persist({
             ...settings,
             novelai: {
                 apiKey: naiSettings.apiKey,
+                requestMode: naiSettings.requestMode,
                 activePresetId: naiSettings.activePresetId,
                 presets: naiSettings.presets,
                 ...patch,
@@ -305,25 +381,124 @@ export function ImageGenerationSettings() {
 
     const uploadReference = async (characterId: string, file: File) => {
         const assetId = await saveChatImageToIndexedDB(file);
+        const current = settings.characterReferences?.[characterId];
+        const faceCrop = current?.faceCrop || { x: 0.27, y: 0.12, size: 0.46 };
         persist({
             ...settings,
             characterReferences: {
                 ...(settings.characterReferences || {}),
-                [characterId]: { assetId, updatedAt: Date.now() },
+                [characterId]: {
+                    ...current,
+                    assetId,
+                    updatedAt: Date.now(),
+                    enabled: true,
+                    faceCrop,
+                },
+            },
+        });
+        setCropDraft(faceCrop);
+        setCropCharacterId(characterId);
+    };
+
+    const updateCharacterReference = (
+        characterId: string,
+        patch: Partial<ImageGenerationSettingsType["characterReferences"][string]>,
+    ) => {
+        const current = settings.characterReferences?.[characterId];
+        persist({
+            ...settings,
+            characterReferences: {
+                ...(settings.characterReferences || {}),
+                [characterId]: {
+                    ...current,
+                    ...patch,
+                    updatedAt: Date.now(),
+                },
             },
         });
     };
 
-    const removeReference = (characterId: string) => {
-        const nextRefs = { ...(settings.characterReferences || {}) };
-        delete nextRefs[characterId];
-        persist({ ...settings, characterReferences: nextRefs });
-        setReferencePreviews(prev => {
-            const next = { ...prev };
-            delete next[characterId];
-            return next;
-        });
+    const openFaceCrop = (characterId: string) => {
+        const crop = settings.characterReferences?.[characterId]?.faceCrop || { x: 0.27, y: 0.12, size: 0.46 };
+        setCropDraft(crop);
+        setCropViewport({ width: 0, height: 0 });
+        setCropCharacterId(characterId);
     };
+
+    const updateCropViewport = () => {
+        const rect = cropContainerRef.current?.getBoundingClientRect();
+        if (rect) setCropViewport({ width: rect.width, height: rect.height });
+    };
+
+    const handleCropPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        cropDragRef.current = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            cropX: cropDraft.x,
+            cropY: cropDraft.y,
+        };
+    };
+
+    const handleCropPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+        const drag = cropDragRef.current;
+        if (!drag || drag.pointerId !== event.pointerId || !cropViewport.width || !cropViewport.height) return;
+        const side = cropDraft.size * Math.min(cropViewport.width, cropViewport.height);
+        const maxX = Math.max(0, 1 - side / cropViewport.width);
+        const maxY = Math.max(0, 1 - side / cropViewport.height);
+        setCropDraft(current => ({
+            ...current,
+            x: Math.max(0, Math.min(maxX, drag.cropX + (event.clientX - drag.startX) / cropViewport.width)),
+            y: Math.max(0, Math.min(maxY, drag.cropY + (event.clientY - drag.startY) / cropViewport.height)),
+        }));
+    };
+
+    const handleCropPointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
+        if (cropDragRef.current?.pointerId === event.pointerId) cropDragRef.current = null;
+    };
+
+    const handleCharacterScrollPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+        const list = characterListRef.current;
+        const track = event.currentTarget.parentElement?.getBoundingClientRect();
+        const thumb = event.currentTarget.getBoundingClientRect();
+        if (!list || !track) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        characterScrollDragRef.current = {
+            pointerId: event.pointerId,
+            startY: event.clientY,
+            startScrollTop: list.scrollTop,
+            maxScroll: Math.max(0, list.scrollHeight - list.clientHeight),
+            maxThumbTravel: Math.max(1, track.height - thumb.height),
+        };
+    };
+
+    const handleCharacterScrollPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+        const drag = characterScrollDragRef.current;
+        const list = characterListRef.current;
+        if (!drag || !list || drag.pointerId !== event.pointerId) return;
+        const delta = event.clientY - drag.startY;
+        list.scrollTop = Math.max(0, Math.min(drag.maxScroll, drag.startScrollTop + delta / drag.maxThumbTravel * drag.maxScroll));
+        syncCharacterScrollMetrics();
+    };
+
+    const handleCharacterScrollPointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
+        if (characterScrollDragRef.current?.pointerId === event.pointerId) characterScrollDragRef.current = null;
+    };
+
+    const selectedCharacter = characters.find(character => character.id === selectedCharacterId) || null;
+    const activeCropPreview = cropCharacterId === "__user__" ? userReferencePreview : (cropCharacterId ? referencePreviews[cropCharacterId] : null);
+    const selectedReference = selectedCharacterId ? settings.characterReferences?.[selectedCharacterId] : undefined;
+    const characterListOverflows = characterScrollMetrics.scrollHeight > characterScrollMetrics.clientHeight + 1;
+    const characterScrollThumbPercent = characterListOverflows
+        ? Math.max(14, characterScrollMetrics.clientHeight / characterScrollMetrics.scrollHeight * 100)
+        : 100;
+    const characterScrollTopPercent = characterListOverflows
+        ? (characterScrollMetrics.scrollTop / Math.max(1, characterScrollMetrics.scrollHeight - characterScrollMetrics.clientHeight))
+            * (100 - characterScrollThumbPercent)
+        : 0;
 
     return (
         <div className="flex flex-col gap-6 pb-8">
@@ -360,18 +535,20 @@ export function ImageGenerationSettings() {
                     </Select>
                 </div>
 
-                <div className="flex flex-col gap-1">
-                    <label className="menu-desc ml-1">请求方式</label>
-                    <Select
-                        value={settings.requestMode}
-                        onChange={(event) => updateSettings({
-                            requestMode: event.target.value as ImageGenerationSettingsType["requestMode"],
-                        })}
-                    >
-                        <option value="server">服务端转发（推荐，可避免跨域报错）</option>
-                        <option value="direct">浏览器直连（需接口允许 CORS 跨域）</option>
-                    </Select>
-                </div>
+                {settings.provider === "novelai" && (
+                    <div className="flex flex-col gap-1">
+                        <label className="menu-desc ml-1">请求方式</label>
+                        <Select
+                            value={naiSettings.requestMode}
+                            onChange={(event) => updateNovelAi({
+                                requestMode: event.target.value as ImageGenerationSettingsType["requestMode"],
+                            })}
+                        >
+                            <option value="server">服务端转发（推荐，可避免跨域报错）</option>
+                            <option value="direct">浏览器直连（需接口允许 CORS 跨域）</option>
+                        </Select>
+                    </div>
+                )}
 
                 {settings.provider === "novelai" ? (
                     /* --- NovelAI 配置面板 --- */
@@ -761,6 +938,34 @@ export function ImageGenerationSettings() {
             </div>
 
             <div className="flex flex-col gap-2">
+                <p className="settings-menu-section-title">生图 API 调用记录</p>
+                <div className="menu-group p-3 flex flex-col gap-3">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="menu-desc">本机保存最近 80 次请求；不记录 API Key 或请求头。</span>
+                        <button type="button" onClick={() => { clearImageGenerationCallRecords(); setImageCallRecords([]); }} className="shrink-0 rounded-lg border border-[var(--c-card-border)] px-2 py-1 text-xs">清空</button>
+                    </div>
+                    {imageCallRecords.length === 0 ? <p className="py-3 text-center text-xs opacity-60">暂无生图调用记录。</p> : imageCallRecords.slice(0, 20).map(record => (
+                        <details key={record.id} className="rounded-xl border border-[var(--c-card-border)] bg-[var(--c-card)] p-3">
+                            <summary className="cursor-pointer list-none">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold">{record.status === "success" ? "成功" : record.status === "failed" ? "失败" : "未执行"} · {record.appId || "未标记 APP"}</span>
+                                    <span className="text-[10px] opacity-60">{new Date(record.startedAt).toLocaleString()} · {(record.durationMs / 1000).toFixed(1)}s</span>
+                                </div>
+                                <p className="mt-1 break-all text-[11px] opacity-75">{record.provider} / {record.model} · {record.participantNames.join("、") || "未指定角色"} · {record.usedReferenceImage ? "使用参考图" : "未使用参考图"}</p>
+                    <p className="mt-1 text-[11px] opacity-70">实际加载参考图：{typeof record.referenceImageCount === "number" ? record.referenceImageCount + " 张" : "未知（请求在加载阶段失败或旧记录）"}{record.referenceImageLabels?.length ? " · " + record.referenceImageLabels.join("、") : ""}</p>
+                            </summary>
+                            <div className="mt-3 space-y-2 text-[11px]">
+                                <p>角色 ID：{record.participantIds.join(", ") || "无"}</p>
+                                <p>参考图模式：{record.referenceImageMode}</p>
+                                {record.error && <p className="break-words text-rose-600">错误：{record.error}</p>}
+                                <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/5 p-2">{record.prompt}</pre>
+                            </div>
+                        </details>
+                    ))}
+                </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
                 <p className="settings-menu-section-title">Image Hosting</p>
                 <div className="menu-group">
                     <div className="menu-item">
@@ -856,18 +1061,33 @@ export function ImageGenerationSettings() {
                 </div>
             </div>
 
-            {settings.provider === "novelai" ? (
-                <div className="flex flex-col gap-2">
-                    <p className="settings-menu-section-title">Character References</p>
+            <div className="flex flex-col gap-2">
+                <p className="settings-menu-section-title">Character Identity</p>
+                {settings.provider === "novelai" && (
                     <Alert variant="info">
                         <Info size={16} className="mt-[2px] shrink-0" />
-                        <span className="leading-[1.5]">NovelAI 当前仅使用文字提示词生成图片，不会读取角色参考图。已有参考图会保留，切回 OpenAI 兼容引擎后仍可继续使用。</span>
+                        <span className="leading-[1.5]">NovelAI 当前适配器只使用角色文字特征，不读取脸部参考图；为了避免多角色身份被模型融合，不会把多人参考图硬塞成一张。切回支持多图编辑的 OpenAI 兼容模型后，已保存的参考图仍会保留。</span>
                     </Alert>
-                </div>
-            ) : (
-                <div className="flex flex-col gap-2">
-                    <p className="settings-menu-section-title">Character References</p>
-                    <div className="menu-group">
+                )}
+                <div className="relative">
+                    <div
+                        ref={characterListRef}
+                        className="menu-group max-h-[292px] overflow-y-auto overscroll-contain pr-3"
+                        onScroll={syncCharacterScrollMetrics}
+                    >
+                        <button
+                            type="button"
+                            className={`menu-item w-full text-left ${selectedCharacterId === "__user__" ? "bg-[var(--c-input)]" : ""}`}
+                            onClick={() => setSelectedCharacterId("__user__")}
+                        >
+                            <span className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-[var(--c-input)]">
+                                {userReferencePreview ? <img src={userReferencePreview} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center"><Camera size={18} /></span>}
+                            </span>
+                            <span className="min-w-0 flex flex-1 flex-col">
+                                <span className="menu-label truncate">用户本人</span>
+                                <span className="menu-desc truncate">{userReferencePreview ? "用户身份参考已配置" : "上传用户本人参考图"}</span>
+                            </span>
+                        </button>
                         {characters.length === 0 ? (
                             <div className="ui-empty py-8">
                                 <Camera size={22} />
@@ -875,58 +1095,184 @@ export function ImageGenerationSettings() {
                             </div>
                         ) : characters.map(character => {
                             const preview = referencePreviews[character.id];
+                            const ref = settings.characterReferences?.[character.id];
                             return (
-                                <div key={character.id} className="menu-item">
-                                <span className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-[var(--c-input)]">
-                                    {preview ? (
-                                        <img src={preview} alt="" className="h-full w-full object-cover" />
-                                    ) : character.avatar ? (
-                                        <img src={character.avatar} alt="" className="h-full w-full object-cover" />
-                                    ) : (
-                                        <span className="flex h-full w-full items-center justify-center ts-13 font-semibold text-[var(--c-icon)]">
-                                            {character.name.slice(0, 1)}
+                                <button
+                                    key={character.id}
+                                    type="button"
+                                    className={`menu-item w-full text-left ${selectedCharacterId === character.id ? "bg-[var(--c-input)]" : ""}`}
+                                    onClick={() => setSelectedCharacterId(character.id)}
+                                >
+                                    <span className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-[var(--c-input)]">
+                                        {preview ? (
+                                            <img src={preview} alt="" className="h-full w-full object-cover" />
+                                        ) : character.avatar ? (
+                                            <img src={character.avatar} alt="" className="h-full w-full object-cover" />
+                                        ) : (
+                                            <span className="flex h-full w-full items-center justify-center ts-13 font-semibold text-[var(--c-icon)]">
+                                                {character.name.slice(0, 1)}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <span className="min-w-0 flex flex-1 flex-col">
+                                        <span className="menu-label truncate">{character.name}</span>
+                                        <span className="menu-desc truncate">
+                                            {preview ? (ref?.enabled === false ? "参考图已关闭" : "参考图已启用") : "未上传参考图"}
+                                            {ref?.featurePrompt?.trim() ? " · 已设人物特征" : ""}
                                         </span>
-                                    )}
-                                </span>
-                                <span className="min-w-0 flex flex-1 flex-col">
-                                    <span className="menu-label truncate">{character.name}</span>
-                                    <span className="menu-desc truncate">{preview ? "已上传参考图" : "未上传参考图"}</span>
-                                </span>
-                                <span className="menu-right flex gap-2">
-                                    <button
-                                        type="button"
-                                        className="ui-link-btn"
-                                        aria-label={`上传 ${character.name} 的参考图`}
-                                        onClick={() => {
-                                            const input = document.createElement("input");
-                                            input.type = "file";
-                                            input.accept = "image/*";
-                                            input.onchange = async () => {
-                                                const file = input.files?.[0];
-                                                if (file) await uploadReference(character.id, file);
-                                            };
-                                            input.click();
-                                        }}
-                                    >
-                                        <Upload size={18} />
-                                    </button>
-                                    {preview && (
-                                        <button
-                                            type="button"
-                                            className="ui-link-btn"
-                                            data-variant="danger"
-                                            aria-label={`删除 ${character.name} 的参考图`}
-                                            onClick={() => removeReference(character.id)}
-                                        >
-                                            <Trash2 size={18} />
-                                        </button>
-                                    )}
-                                </span>
-                                </div>
+                                    </span>
+                                    <ChevronDown size={16} className={selectedCharacterId === character.id ? "-rotate-90 opacity-70" : "opacity-40"} />
+                                </button>
                             );
                         })}
                     </div>
+                    {characterListOverflows && (
+                        <div className="pointer-events-auto absolute bottom-3 right-1 top-3 z-10 w-1.5 rounded-full bg-black/10">
+                            <button
+                                type="button"
+                                aria-label="拖动角色列表滚动条"
+                                className="absolute left-0 w-1.5 touch-none rounded-full bg-black/45 shadow-sm"
+                                style={{
+                                    height: `${characterScrollThumbPercent}%`,
+                                    top: `${characterScrollTopPercent}%`,
+                                }}
+                                onPointerDown={handleCharacterScrollPointerDown}
+                                onPointerMove={handleCharacterScrollPointerMove}
+                                onPointerUp={handleCharacterScrollPointerUp}
+                                onPointerCancel={handleCharacterScrollPointerUp}
+                            />
+                        </div>
+                    )}
                 </div>
+
+                {(selectedCharacter || selectedCharacterId === "__user__") && (
+                    <div className="menu-group p-4 flex flex-col gap-4">
+                        <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                                <div className="menu-label truncate">{selectedCharacter?.name || "用户本人"} · 身份参考设定</div>
+                                <div className="menu-desc">仅用于稳定人物身份，不会改动角色卡正文。</div>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                            <label className="menu-desc ml-1">专属人物特征提示词</label>
+                            <Textarea
+                                value={selectedReference?.featurePrompt || ""}
+                                onChange={(event) => updateCharacterReference(selectedCharacterId || "__user__", { featurePrompt: event.target.value })}
+                                placeholder="例如：黑色长卷发、灰蓝色眼睛、左眼下有一颗小痣、清冷气质……"
+                                rows={4}
+                            />
+                            <span className="menu-desc ml-1">生成该角色图片时自动追加，OpenAI 与 NovelAI 均生效。</span>
+                        </div>
+
+                        {settings.provider === "novelai" && (
+                            <div className="menu-item !px-0 !py-0">
+                                <span className="settings-tools-menu-copy">
+                                    <span className="menu-label appearance-menu-item-label">NovelAI 使用人物专属提示词</span>
+                                    <span className="menu-desc settings-tools-menu-desc">关闭后 NAI 只使用当前画面描述与预设，不追加上方人物特征。</span>
+                                </span>
+                                <span className="menu-right settings-tools-menu-toggle">
+                                    <Toggle
+                                        checked={selectedReference?.novelAiFeaturePromptEnabled !== false}
+                                        onChange={(novelAiFeaturePromptEnabled) => updateCharacterReference(selectedCharacterId || "__user__", { novelAiFeaturePromptEnabled })}
+                                        className="settings-toggle-control"
+                                    />
+                                </span>
+                            </div>
+                        )}
+
+                        <div className="flex gap-2">
+                                <button
+                                    type="button"
+                                    className="ui-btn ui-btn-soft-action flex-1"
+                                    onClick={() => {
+                                        const input = document.createElement("input");
+                                        input.type = "file";
+                                        input.accept = "image/*";
+                                        input.onchange = async () => {
+                                            const file = input.files?.[0];
+                                            if (file && selectedCharacterId) await uploadReference(selectedCharacterId, file);
+                                        };
+                                        input.click();
+                                    }}
+                                >
+                                    <Upload size={16} />
+                                    {(selectedCharacterId === "__user__" ? userReferencePreview : referencePreviews[selectedCharacterId || ""]) ? "更换参考图" : "上传参考图"}
+                                </button>
+                                {(selectedCharacterId === "__user__" ? userReferencePreview : referencePreviews[selectedCharacterId || ""]) && (
+                                    <button type="button" className="ui-btn ui-btn-outline flex-1" onClick={() => selectedCharacterId && openFaceCrop(selectedCharacterId)}>
+                                        <ScanFace size={16} />
+                                        选取脸部
+                                    </button>
+                                )}
+                        </div>
+                        <label className="menu-item">
+                            <span className="menu-label">身份参考图发送模式</span>
+                            <select value={settings.referenceImageMode ?? "multi"} onChange={event => updateSettings({ referenceImageMode: event.target.value as "multi" | "collage" | "current" })} className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs">
+                                <option value="multi">多图上传（推荐，支持多图的 OpenAI 兼容服务）</option>
+                                <option value="collage">拼成一张带编号参考图（兼容只收单图的服务）</option>
+                                <option value="current">仅当前主角色参考图</option>
+                            </select>
+                        </label>
+                        <p className="menu-desc">OpenAI 兼容生图会自动传入出镜人员的参考图；若服务只认第一张，可切到「拼图」。NovelAI 暂不接收参考图片，但会使用上方填写的身份特征描述。</p>
+                    </div>
+                )}
+            </div>
+
+            {cropCharacterId && activeCropPreview && (
+                <ContentDialog
+                    title="选取脸部锁定区域"
+                    confirmLabel="保存选区"
+                    cancelLabel="取消"
+                    onCancel={() => setCropCharacterId(null)}
+                    onConfirm={() => {
+                        updateCharacterReference(cropCharacterId, { faceCrop: cropDraft });
+                        setCropCharacterId(null);
+                    }}
+                >
+                    <div className="flex flex-col gap-3">
+                        <p className="menu-desc">拖动方框覆盖脸部，生图时会优先使用选中的身份区域，尽量减少服装和背景干扰。</p>
+                        <div ref={cropContainerRef} className="relative mx-auto w-fit max-h-[52vh] max-w-full overflow-hidden rounded-xl bg-black/80">
+                            <img
+                                src={activeCropPreview || ""}
+                                alt="参考图脸部选取"
+                                draggable={false}
+                                className="block max-h-[52vh] max-w-full select-none object-contain"
+                                onLoad={updateCropViewport}
+                            />
+                            {cropViewport.width > 0 && cropViewport.height > 0 && (
+                                <button
+                                    type="button"
+                                    aria-label="拖动脸部选区"
+                                    className="absolute cursor-move touch-none border-2 border-white bg-white/10 shadow-[0_0_0_999px_rgba(0,0,0,0.42)]"
+                                    style={{
+                                        left: cropDraft.x * cropViewport.width,
+                                        top: cropDraft.y * cropViewport.height,
+                                        width: cropDraft.size * Math.min(cropViewport.width, cropViewport.height),
+                                        height: cropDraft.size * Math.min(cropViewport.width, cropViewport.height),
+                                    }}
+                                    onPointerDown={handleCropPointerDown}
+                                    onPointerMove={handleCropPointerMove}
+                                    onPointerUp={handleCropPointerUp}
+                                    onPointerCancel={handleCropPointerUp}
+                                >
+                                    <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/60 px-2 py-1 text-xs text-white">拖到脸部</span>
+                                </button>
+                            )}
+                        </div>
+                        <label className="flex items-center gap-3 menu-desc">
+                            选区大小
+                            <input
+                                type="range"
+                                min="18"
+                                max="80"
+                                value={Math.round(cropDraft.size * 100)}
+                                onChange={(event) => setCropDraft(current => ({ ...current, size: Number(event.target.value) / 100 }))}
+                                className="flex-1"
+                            />
+                        </label>
+                    </div>
+                </ContentDialog>
             )}
 
             {pendingDeleteOpenAiPresetId && (
@@ -957,6 +1303,22 @@ export function ImageGenerationSettings() {
                         setPendingDeletePresetId(null);
                     }}
                     onCancel={() => setPendingDeletePresetId(null)}
+                />
+            )}
+
+            {pendingDeleteOpenAiPresetId && (
+                <ConfirmDialog
+                    title="确认删除 OpenAI 预设？"
+                    message={`预设“${openaiPresets.find(preset => preset.id === pendingDeleteOpenAiPresetId)?.name || "未命名预设"}”及其中的 API 配置删除后无法恢复。`}
+                    icon={Trash2}
+                    variant="danger"
+                    confirmLabel="确认删除"
+                    cancelLabel="取消"
+                    onConfirm={() => {
+                        deleteOpenAiPreset();
+                        setPendingDeleteOpenAiPresetId(null);
+                    }}
+                    onCancel={() => setPendingDeleteOpenAiPresetId(null)}
                 />
             )}
 

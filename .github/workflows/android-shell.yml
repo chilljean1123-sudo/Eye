@@ -8,13 +8,19 @@ on:
         required: false
         type: string
   push:
-    branches: [main]
+    branches: [test]
     paths: ["android-shell/**", ".github/workflows/android-shell.yml"]
+  pull_request:
+    branches: [test]
+    paths: ["android-shell/**", ".github/workflows/android-shell.yml"]
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    # 可选签名：仓库 Secrets 配置了 SHELL_KEYSTORE_BASE64 等四项时产出已签名 release
+    # Release APK 使用仓库 Secrets 中的固定 keystore 签名。
     env:
       SHELL_KEYSTORE_BASE64: ${{ secrets.SHELL_KEYSTORE_BASE64 }}
       SHELL_KEYSTORE_PASSWORD: ${{ secrets.SHELL_KEYSTORE_PASSWORD }}
@@ -33,14 +39,32 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Decode keystore (optional)
-        if: ${{ env.SHELL_KEYSTORE_BASE64 != '' }}
+      - name: Decode keystore
         run: |
-          echo "$SHELL_KEYSTORE_BASE64" | base64 -d > /tmp/shell.keystore
+          test -n "$SHELL_KEYSTORE_BASE64"
+          test -n "$SHELL_KEYSTORE_PASSWORD"
+          test -n "$SHELL_KEY_ALIAS"
+          test -n "$SHELL_KEY_PASSWORD"
+          echo "$SHELL_KEYSTORE_BASE64" | base64 --decode > /tmp/shell.keystore
+          test -s /tmp/shell.keystore
           echo "SHELL_KEYSTORE_FILE=/tmp/shell.keystore" >> "$GITHUB_ENV"
 
-      - name: Build APKs
+      - name: Build signed APKs
         run: gradle -p android-shell assembleDebug assembleRelease
+
+      - name: Verify debug APK signature
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose android-shell/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Verify release APK signature
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose android-shell/app/build/outputs/apk/release/*.apk
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -48,8 +72,8 @@ jobs:
           name: float-shell-debug
           path: android-shell/app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload release APK
+      - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
-          name: float-shell-release
+          name: float-shell-release-signed
           path: android-shell/app/build/outputs/apk/release/*.apk

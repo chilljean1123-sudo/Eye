@@ -3,7 +3,7 @@ import { bindings, defineConfig, defineWorker } from "cf/config";
 export default defineConfig({
   accountId: "ff83ffa5a47b064c371d47e9951c8c43",
   worker: defineWorker({
-    name: "doejoe",
+    name: "eye",
     entrypoint: "vinext/server/fetch-handler",
     compatibilityDate: "2026-12-03",
     assets: {

@@ -6,9 +6,6 @@ export default defineConfig({
     name: "doejoe",
     entrypoint: "vinext/server/fetch-handler",
     compatibilityDate: "2026-12-03",
-    vars: {
-      NEXT_PUBLIC_SELF_HOSTED_MODE: "true",
-    },
     assets: {
       htmlHandling: "none",
       notFoundHandling: "none",
@@ -16,6 +13,7 @@ export default defineConfig({
     },
     env: {
       ASSETS: bindings.assets(),
+      NEXT_PUBLIC_SELF_HOSTED_MODE: bindings.text("true"),
     },
   }),
 });

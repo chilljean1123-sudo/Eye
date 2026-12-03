@@ -6,7 +6,9 @@ plugins {
 // 签名：CI 里通过环境变量注入 keystore（见 android-shell/README.md）。
 // 配置签名后 debug / release 共用同一把钥匙，避免不同构建类型无法覆盖安装。
 def ksFile = System.getenv("SHELL_KEYSTORE_FILE")
-def siteUrl = (System.getenv("SHELL_SITE_URL") ?: "https://example.invalid").replaceAll('/+$', '')
+// Keep local/manual builds usable even when the Actions variable is omitted.
+// The workflow can still override this with SHELL_SITE_URL or its dispatch input.
+def siteUrl = (System.getenv("SHELL_SITE_URL") ?: "https://eye.doe351928.workers.dev").replaceAll('/+$', '')
 
 android {
     namespace 'app.floatphone.shell'

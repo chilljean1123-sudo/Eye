@@ -348,20 +348,35 @@ class DeviceActionBridge(private val context: Context) {
      * queryIntentActivities(MAIN/LAUNCHER)：拿到的必然可启动，
      * 天然绕开无界面组件；按显示名排序；本应用自身排除（锁机白名单选它没有意义）。
      */
+    /**
+     * 已安装应用清单（通知感知/白名单选择器数据源）。
+     *
+     * 这里不能只用 queryIntentActivities(MAIN/LAUNCHER)：那只返回有桌面
+     * 入口的应用，某些厂商、分身空间或被隐藏桌面入口的应用会因此消失，
+     * 但它们仍然可以发通知。直接读取已安装应用并排除无界面的系统组件，
+     * 才能让微信等应用稳定出现在「可感知应用」里。
+     */
     fun listInstalledApps(): String {
         return try {
             val pm = context.packageManager
-            val launchable = pm.queryIntentActivities(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
-                0,
-            )
             val arr = JSONArray()
             val rows = ArrayList<Triple<String, String, String>>()
-            for (info in launchable) {
-                val pkg = info.activityInfo?.packageName ?: continue
+            val seen = HashSet<String>()
+            val installed = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+            for (app in installed) {
+                val pkg = app.packageName ?: continue
                 if (pkg == context.packageName) continue
+                if (!app.enabled || !seen.add(pkg)) continue
+
+                // 保留用户安装/更新过的应用；纯系统服务、输入法、壁纸等没有
+                // 桌面入口的组件不放进选择器，避免列表被内部包名淹没。
+                val isUserOrUpdatedSystem =
+                    (app.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 ||
+                        (app.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                if (!isUserOrUpdatedSystem && pm.getLaunchIntentForPackage(pkg) == null) continue
+
                 val label = runCatching {
-                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                    pm.getApplicationLabel(app).toString()
                 }.getOrDefault(pkg)
                 rows.add(Triple(label.lowercase(), pkg, label))
             }

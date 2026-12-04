@@ -2396,11 +2396,16 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     let cancelled = false;
     ensureKajiAppInstalled()
       .then(result => {
-        if (!cancelled && result?.installedNow) {
+        // 已安装但图标被移除/上次落位失败时也补摆一次；桌面对已存在的图标会自动去重。
+        if (!cancelled && result) {
           handleInstallCustomAppToDesktopRef.current?.(result.app);
         }
       })
-      .catch(() => {});
+      .catch(error => {
+        if (cancelled) return;
+        console.warn("[kaji] 安装或落位失败", error);
+        setNotice("咔叽没装上，请刷新页面重试");
+      });
     return () => { cancelled = true; };
   }, [desktopReady]);
 

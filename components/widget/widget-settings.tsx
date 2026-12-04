@@ -442,10 +442,10 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
             ) : (
               <div className="ws-inline-row">
                 <span>{placed ? "桌面已有实例，可再添加一个同款小组件" : "还没有放到桌面上"}</span>
-                <button type="button" className="ws-link" onClick={placeWidget}>{placed ? "新建独立实例" : "创建桌面实例"}</button>
+                <button type="button" className="ws-link" onClick={placeWidget}>{placed ? "再添加默认组件" : "创建桌面实例"}</button>
               </div>
             )}
-            <p className="ws-hint">桌面实例共用当前角色、内容和样式；不支持按实例分别配置。</p>
+            <p className="ws-hint">默认组件共用当前角色和样式；下方可创建独立实例。</p>
           </>
         ) : null}
       </div>

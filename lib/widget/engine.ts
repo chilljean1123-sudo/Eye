@@ -163,4 +163,3 @@ export async function runWidgetAutoGenerate(): Promise<boolean> {
     return false;
   }
 }
-

@@ -250,8 +250,8 @@ export function renderWidgetHtml(
   const currentSlot = slotIndex >= 0 ? AGENDA_SLOTS[slotIndex] : null;
   const agendaActivity = agenda?.activities[slotIndex] || "";
   const agendaNext = agenda?.activities[slotIndex + 1] || "";
-  const agendaLine = agendaClock && agendaActivity
-    ? ["日程 " + agendaClock.time, currentSlot?.group || "", agendaActivity].filter(Boolean).map(esc).join(" · ")
+  const agendaLine = agendaClock
+    ? ["日程 " + agendaClock.time, currentSlot?.group || "", agendaActivity || "今日尚未规划"].filter(Boolean).map(esc).join(" · ")
     : "";
   const base = template.trim() || DEFAULT_WIDGET_TEMPLATE;
   return base

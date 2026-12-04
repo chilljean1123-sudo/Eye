@@ -344,36 +344,34 @@ class DeviceActionBridge(private val context: Context) {
      * 从别的 App 里「叫回」小手机。
      */
     /**
-     * 已安装的可启动应用清单（白名单选择器数据源）。
-     * queryIntentActivities(MAIN/LAUNCHER)：拿到的必然可启动，
-     * 天然绕开无界面组件；按显示名排序；本应用自身排除（锁机白名单选它没有意义）。
-     */
-    /**
-     * 已安装应用清单（通知感知/白名单选择器数据源）。
-     *
-     * 这里不能只用 queryIntentActivities(MAIN/LAUNCHER)：那只返回有桌面
-     * 入口的应用，某些厂商、分身空间或被隐藏桌面入口的应用会因此消失，
-     * 但它们仍然可以发通知。直接读取已安装应用并排除无界面的系统组件，
-     * 才能让微信等应用稳定出现在「可感知应用」里。
+     * 已安装的正常用户应用（通知感知/白名单选择器数据源）。
+     * 只拉取桌面可启动应用，再过滤系统预装应用。这样保留微信等用户安装的
+     * App，同时不会把录音机、应用商店、输入法、VPN 等系统工具混进选择器。
      */
     fun listInstalledApps(): String {
         return try {
             val pm = context.packageManager
+            val launchable = pm.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+                0,
+            )
             val arr = JSONArray()
             val rows = ArrayList<Triple<String, String, String>>()
             val seen = HashSet<String>()
-            val installed = pm.getInstalledApplications(PackageManager.GET_META_DATA)
-            for (app in installed) {
-                val pkg = app.packageName ?: continue
+            for (resolved in launchable) {
+                val activity = resolved.activityInfo ?: continue
+                val pkg = activity.packageName ?: continue
                 if (pkg == context.packageName) continue
-                if (!app.enabled || !seen.add(pkg)) continue
-
-                // 保留用户安装/更新过的应用；纯系统服务、输入法、壁纸等没有
-                // 桌面入口的组件不放进选择器，避免列表被内部包名淹没。
-                val isUserOrUpdatedSystem =
-                    (app.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 ||
-                        (app.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-                if (!isUserOrUpdatedSystem && pm.getLaunchIntentForPackage(pkg) == null) continue
+                if (!seen.add(pkg)) continue
+                val app = activity.applicationInfo ?: continue
+                // 排除系统自带应用，即便它有桌面图标；用户后来更新为系统应用的
+                // 第三方 App 仍保留。QUERY_ALL_PACKAGES 已在 Manifest 声明，
+                // 可见性不会只限于本 App 声明的几个包。
+                val isSystemApp = (app.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                val isUpdatedSystemApp =
+                    (app.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                if (isSystemApp && !isUpdatedSystemApp) continue
+                if (!app.enabled) continue
 
                 val label = runCatching {
                     pm.getApplicationLabel(app).toString()

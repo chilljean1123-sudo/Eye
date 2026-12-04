@@ -66,12 +66,11 @@ async function buildBundledKajiApp(existing: InstalledCustomApp | null): Promise
   };
 }
 
-/**
- * 首次启动时把内置的「咔叽」安装到小手机，并交给桌面壳摆图标。
- * 已安装且版本不旧于内置版本时不做任何事；用户主动卸载后不会再次强行安装。
- */
-export async function ensureKajiAppInstalled(): Promise<{ app: InstalledCustomApp; installedNow: boolean } | null> {
-  if (typeof window === "undefined") return null;
+type KajiInstallResult = { app: InstalledCustomApp; installedNow: boolean } | null;
+
+let kajiInstallInFlight: Promise<KajiInstallResult> | null = null;
+
+async function installKajiApp(): Promise<KajiInstallResult> {
   await hydrateKvDb();
 
   const existing = loadInstalledCustomApps().find(isKajiApp) ?? null;
@@ -86,4 +85,19 @@ export async function ensureKajiAppInstalled(): Promise<{ app: InstalledCustomAp
   const installed = await installCustomAppAsync(app);
   window.localStorage.setItem(KAJI_SEEDED_VERSION_KEY, KAJI_BUNDLED_VERSION);
   return { app: installed, installedNow: true };
+}
+
+/**
+ * 首次启动时把内置的「咔叽」安装到小手机，并交给桌面壳摆图标。
+ * 已安装且版本不旧于内置版本时复用现有安装；用户主动卸载后不会再次强行安装。
+ * 并发调用（例如开发模式下的 effect 重放）共享同一次安装，避免同名冲突。
+ */
+export function ensureKajiAppInstalled(): Promise<KajiInstallResult> {
+  if (typeof window === "undefined") return Promise.resolve(null);
+  if (!kajiInstallInFlight) {
+    kajiInstallInFlight = installKajiApp().finally(() => {
+      kajiInstallInFlight = null;
+    });
+  }
+  return kajiInstallInFlight;
 }

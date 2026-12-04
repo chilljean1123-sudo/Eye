@@ -28,6 +28,7 @@ import {
   type BridgeFeedEntry,
   type BridgeItem,
   type BridgeRule,
+  type BridgeRuleActions,
 } from "./types";
 import {
   appendBridgeFeed,
@@ -605,7 +606,7 @@ function matchesPayloadFilter(filter: string | undefined, payload: string): bool
 }
 
 /** 处理一条收件箱数据：匹配规则 → 加工 → 执行动作 → 记录流水。 */
-export async function processBridgeItem(item: BridgeItem): Promise<BridgeFeedEntry> {
+export async function processBridgeItem(item: BridgeItem, fallbackChat?: BridgeRuleActions["chat"]): Promise<BridgeFeedEntry> {
   // 定时规则不参与信号匹配：它们由 runDueScheduledRules() 直接触发，
   // 若混进来，任何一条信号都会把它们捎带着跑一遍。
   const rules = loadBridgeRules().filter(rule => {
@@ -613,6 +614,18 @@ export async function processBridgeItem(item: BridgeItem): Promise<BridgeFeedEnt
     if (rule.matchType !== "*" && rule.matchType !== item.type) return false;
     return matchesPayloadFilter(rule.payloadFilter, item.payload);
   });
+  // 通知感知的 AI 反应不要求用户额外创建现实桥规则；已有聊天规则优先。
+  if (fallbackChat && !rules.some(rule => rule.actions?.chat?.characterId)) {
+    rules.push({
+      id: "notification_perception_default_reply",
+      name: "通知感知 · 角色回应",
+      matchType: item.type,
+      enabled: true,
+      process: { mode: "raw" },
+      actions: { chat: fallbackChat },
+      createdAt: item.createdAt,
+    });
+  }
   const entry: BridgeFeedEntry = {
     id: item.id,
     type: item.type,

@@ -104,6 +104,7 @@ export function loadPerceptionConfig(): PerceptionConfig {
       queryCooldownMinutes: clamp(parsed.queryCooldownMinutes, PERCEPTION_LIMITS.queryCooldownMinutes.min, PERCEPTION_LIMITS.queryCooldownMinutes.max, PERCEPTION_DEFAULTS.queryCooldownMinutes),
       cloudSyncEnabled: parsed.cloudSyncEnabled === true,
       notificationUseAiReaction: parsed.notificationUseAiReaction !== false,
+      notificationCharacterId: typeof parsed.notificationCharacterId === "string" ? parsed.notificationCharacterId.slice(0, 160) : "",
       notificationWhenBackground: parsed.notificationWhenBackground !== false,
       notificationRules: sanitizeNotificationRules(parsed.notificationRules),
     };

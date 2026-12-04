@@ -199,6 +199,19 @@ export function loadPresets(): PresetConfig[] {
             presets[idx] = fresh;
             savePresets(presets);
             shouldPersistCleanup = false;
+        } else if (!existingBuiltin.prompts.some(prompt => prompt.identifier === "chat_notification_narration")) {
+            // 只补这一个新条目，保留用户对内置预设其他条目的修改。
+            const prompt = createBuiltinPreset().prompts.find(entry => entry.identifier === "chat_notification_narration");
+            if (prompt) {
+                const index = existingBuiltin.prompts.findIndex(entry => entry.identifier === "chat_output_format");
+                existingBuiltin.prompts.splice(index < 0 ? 0 : index, 0, prompt);
+                const order = existingBuiltin.prompt_order ?? existingBuiltin.prompts.map(entry => ({ identifier: entry.identifier, enabled: entry.enabled !== false }));
+                const orderIndex = order.findIndex(entry => entry.identifier === "chat_output_format");
+                if (!order.some(entry => entry.identifier === prompt.identifier)) order.splice(orderIndex < 0 ? 0 : orderIndex, 0, { identifier: prompt.identifier, enabled: true });
+                existingBuiltin.prompt_order = order;
+                savePresets(presets);
+                shouldPersistCleanup = false;
+            }
         } else if (shouldPersistCleanup) {
             savePresets(presets);
         }

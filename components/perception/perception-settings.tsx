@@ -47,6 +47,7 @@ import {
   type InstalledApp,
 } from "@/lib/perception/bridge";
 import { describeStatus, filterStatusBySwitches } from "@/lib/perception/describe";
+import { loadCharacters } from "@/lib/character-storage";
 
 const CAP_ICONS: Record<PerceptionCapability, typeof Battery> = {
   battery: Battery,
@@ -82,6 +83,7 @@ export function PerceptionSettings({ onNotice }: { onNotice?: (msg: string) => v
   const [tab, setTab] = useState<"cap" | "diag">("cap");
   const [installedApps, setInstalledApps] = useState<InstalledApp[]>([]);
   const [selectedNotificationApp, setSelectedNotificationApp] = useState("");
+  const [notificationCharacters] = useState(() => loadCharacters());
 
   const refresh = useCallback(() => {
     setConfig(loadPerceptionConfig());
@@ -359,9 +361,19 @@ export function PerceptionSettings({ onNotice }: { onNotice?: (msg: string) => v
                   <div className="per-field" style={{ alignItems: "center" }}>
                     <div className="per-field-body">
                       <div className="per-field-label">用 AI 现实反应</div>
-                      <div className="per-field-hint">通知进入现实桥后，按规则让角色主动开口；通知会严格标记为用户收到的第三方消息，不是角色发言</div>
+                      <div className="per-field-hint">通知会作为旁白写入聊天，并触发角色主动回应；已有现实桥聊天规则时按你的规则执行</div>
                     </div>
                     <Toggle checked={config.notificationUseAiReaction} onChange={v => saveNotificationSettings({ notificationUseAiReaction: v })} />
+                  </div>
+                  <div className="per-field" style={{ alignItems: "center" }}>
+                    <div className="per-field-body">
+                      <div className="per-field-label">回应角色</div>
+                      <div className="per-field-hint">默认选择最近聊天的角色，也可以固定给一位角色</div>
+                    </div>
+                    <select className="per-field-input" style={{ maxWidth: 180 }} value={config.notificationCharacterId} onChange={event => saveNotificationSettings({ notificationCharacterId: event.target.value })}>
+                      <option value="">最近聊天</option>
+                      {notificationCharacters.map(char => <option key={char.id} value={char.id}>{char.name}</option>)}
+                    </select>
                   </div>
                   <div className="per-field" style={{ alignItems: "center" }}>
                     <div className="per-field-body">

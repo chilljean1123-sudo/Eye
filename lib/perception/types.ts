@@ -163,6 +163,8 @@ export type PerceptionConfig = {
   cloudSyncEnabled: boolean;
   /** Android 通知感知：需要用户手动授予通知使用权。 */
   notificationUseAiReaction: boolean;
+  /** 接收通知并主动回应的角色；空值时使用最近聊天的角色。 */
+  notificationCharacterId: string;
   /** Android 通知感知在网页退到后台时是否继续触发角色反应。 */
   notificationWhenBackground: boolean;
   /** 允许读取哪些 App 的通知以及读取粒度。 */
@@ -190,6 +192,7 @@ export const PERCEPTION_DEFAULTS: PerceptionConfig = {
   queryCooldownMinutes: 5,
   cloudSyncEnabled: false,
   notificationUseAiReaction: true,
+  notificationCharacterId: "",
   notificationWhenBackground: true,
   notificationRules: [],
 };

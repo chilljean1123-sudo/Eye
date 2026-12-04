@@ -79,6 +79,7 @@ import {
   loadInstalledCustomApps,
   type CustomAppIconStyle,
 } from "@/lib/custom-app-storage";
+import { ensureKajiAppInstalled } from "@/lib/kaji-app-bootstrap";
 import {
   isCustomAppMarketItemNewerThanInstalled,
   resolveCustomAppMarketItemForInstalled,
@@ -2388,6 +2389,20 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     }
   }, []);
   handleInstallCustomAppToDesktopRef.current = handleInstallCustomAppToDesktop;
+
+  // 首次启动把内置「咔叽」装进桌面；已安装或用户主动卸载后不会重复安装。
+  useEffect(() => {
+    if (!desktopReady) return;
+    let cancelled = false;
+    ensureKajiAppInstalled()
+      .then(result => {
+        if (!cancelled && result?.installedNow) {
+          handleInstallCustomAppToDesktopRef.current?.(result.app);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [desktopReady]);
 
   // Allow other components to switch apps via custom event
   const [chatInitSessionId, setChatInitSessionId] = useState<string | null>(null);

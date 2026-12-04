@@ -1,0 +1,21 @@
+{
+  "sdkVersion": "1.0",
+  "id": "kaji.photobooth",
+  "name": "咔叽",
+  "version": "1.0.0",
+  "author": "Float",
+  "description": "低饱和粉白大头贴风格的照片墙：绑定用户与角色，调用生图 API 拍下想要的场景，把照片和留言写进共享事件记忆。",
+  "icon": "icon.png",
+  "entry": "index.html",
+  "permissions": [
+    "app.data.read",
+    "app.data.write",
+    "ai.generateImage",
+    "ai.generate",
+    "characters.read",
+    "user.profile.read",
+    "user.persona.read",
+    "memory.write",
+    "ui.toast"
+  ]
+}

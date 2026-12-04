@@ -1,0 +1,1646 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>咔叽</title>
+<style>
+  :root {
+    --bg: #fbf3f1;
+    --bg-deep: #f6e6e6;
+    --card: #fffaf8;
+    --ink: #6a5155;
+    --ink-soft: #8a6f74;
+    --muted: #ad9297;
+    --rose: #d79aa5;
+    --rose-deep: #c27f8c;
+    --rose-soft: #f3dade;
+    --cream: #fff6f2;
+    --line: #efdcdd;
+    --line-strong: #e5c3c8;
+    --shadow: 0 10px 30px rgba(190, 138, 148, .14);
+    --shadow-soft: 0 4px 14px rgba(190, 138, 148, .1);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { min-height: 100%; }
+  body {
+    background:
+      radial-gradient(circle at 8% 4%, rgba(255, 255, 255, .95) 0 10%, rgba(255, 255, 255, 0) 38%),
+      radial-gradient(circle at 94% 2%, rgba(247, 221, 224, .9) 0 14%, rgba(247, 221, 224, 0) 52%),
+      radial-gradient(circle at 50% 100%, rgba(243, 218, 222, .7) 0 18%, rgba(243, 218, 222, 0) 58%),
+      var(--bg);
+    color: var(--ink);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .hidden { display: none !important; }
+
+  .app {
+    position: relative;
+    width: 100%;
+    max-width: 560px;
+    min-height: 100vh;
+    margin: 0 auto;
+    padding: 10px 16px calc(92px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* ── 顶部 ── */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 2px 14px;
+    background: linear-gradient(180deg, rgba(251, 243, 241, .97) 0%, rgba(251, 243, 241, .82) 68%, rgba(251, 243, 241, 0) 100%);
+    backdrop-filter: blur(10px);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-mark {
+    width: 46px; height: 46px; flex: none;
+    display: grid; place-items: center;
+    border-radius: 16px;
+    background: linear-gradient(145deg, #f8dfe3 0%, #e5b0ba 100%);
+    border: 2px solid #fff;
+    color: #fff;
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    transform: rotate(-6deg);
+    box-shadow: 0 7px 16px rgba(199, 132, 145, .32);
+  }
+  .brand h1 { font-size: 21px; line-height: 1.1; letter-spacing: 3px; font-weight: 800; }
+  .brand p { margin-top: 3px; font-size: 10.5px; letter-spacing: 1.5px; color: var(--muted); white-space: nowrap; }
+  .bind-pill {
+    display: flex; align-items: center; gap: 6px;
+    max-width: 46vw;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(255, 250, 248, .9);
+    box-shadow: var(--shadow-soft);
+    color: var(--ink-soft);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bind-pill svg { width: 14px; height: 14px; flex: none; color: var(--rose); }
+  .bind-pill span { overflow: hidden; text-overflow: ellipsis; }
+
+  /* ── 通用段落 ── */
+  .section { margin-bottom: 16px; }
+  .section-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 10px; margin: 0 2px 9px;
+  }
+  .section-head > span:first-child { font-size: 13px; font-weight: 800; letter-spacing: 1px; }
+  .tiny { font-size: 10.5px; color: var(--muted); letter-spacing: .5px; }
+
+  /* ── 绑定卡 ── */
+  .bind-card {
+    position: relative;
+    display: flex; align-items: center; gap: 11px;
+    padding: 13px 13px 13px 12px;
+    margin-bottom: 18px;
+    background: var(--card);
+    border: 1px dashed var(--line-strong);
+    border-radius: 20px;
+    box-shadow: var(--shadow);
+  }
+  .bind-card::before {
+    content: "";
+    position: absolute; top: -8px; left: 24px;
+    width: 56px; height: 16px;
+    border-radius: 2px;
+    background: rgba(235, 190, 199, .58);
+    transform: rotate(-4deg);
+  }
+  .bind-avatars { display: flex; align-items: center; flex: none; }
+  .avatar {
+    width: 42px; height: 42px;
+    display: grid; place-items: center;
+    border-radius: 50%;
+    border: 2px solid #fff;
+    background-color: #f6dfe2;
+    background-size: cover;
+    background-position: center;
+    color: var(--rose-deep);
+    font-weight: 800;
+    font-size: 15px;
+    box-shadow: 0 3px 8px rgba(190, 138, 148, .22);
+  }
+  .avatar.char { margin-left: -10px; background-color: #f1e3e6; }
+  .bind-heart { width: 17px; height: 17px; margin: 0 1px 0 -4px; color: var(--rose); z-index: 1; }
+  .bind-info { flex: 1; min-width: 0; }
+  .bind-info strong { display: block; font-size: 14px; letter-spacing: .5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bind-info span { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-btn {
+    flex: none;
+    padding: 7px 11px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--ink-soft);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .mini-btn:active { transform: scale(.96); }
+
+  /* ── 出镜模式 ── */
+  .mode-row {
+    display: flex; gap: 4px;
+    padding: 4px;
+    background: #fff2f1;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+  }
+  .mode-btn {
+    flex: 1;
+    padding: 10px 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: .5px;
+    transition: .18s ease;
+  }
+  .mode-btn.active {
+    background: #fff;
+    color: var(--rose-deep);
+    box-shadow: 0 3px 10px rgba(200, 140, 150, .18);
+  }
+
+  /* ── 场景 ── */
+  .scene-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 9px; }
+  .scene-chip {
+    padding: 7px 11px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: #fffaf9;
+    color: var(--ink-soft);
+    font-size: 11.5px;
+    transition: .15s ease;
+  }
+  .scene-chip.active {
+    background: var(--rose-soft);
+    border-color: #e4b5be;
+    color: #9c5c68;
+    font-weight: 700;
+  }
+  .scene-input, .extra-input {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: #fffdfc;
+    padding: 11px 13px;
+    color: var(--ink);
+    outline: none;
+    resize: none;
+    line-height: 1.6;
+    transition: border-color .16s ease, box-shadow .16s ease;
+  }
+  .scene-input { min-height: 62px; }
+  .scene-input::placeholder, .extra-input::placeholder { color: #c4abad; }
+  .scene-input:focus, .extra-input:focus {
+    border-color: #e3b3bd;
+    box-shadow: 0 0 0 3px rgba(215, 154, 165, .12);
+  }
+
+  /* ── 选项 ── */
+  .switch-row {
+    position: relative;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 14px;
+    margin-bottom: 8px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+  }
+  .switch-copy { min-width: 0; }
+  .switch-copy b { display: block; font-size: 12.5px; letter-spacing: .4px; }
+  .switch-copy small { display: block; margin-top: 3px; font-size: 10.5px; line-height: 1.45; color: var(--muted); }
+  .switch-row input { position: absolute; opacity: 0; pointer-events: none; }
+  .switch {
+    flex: none;
+    width: 44px; height: 26px;
+    border-radius: 999px;
+    background: #ecd8da;
+    position: relative;
+    transition: background .18s ease;
+  }
+  .switch::after {
+    content: "";
+    position: absolute; top: 3px; left: 3px;
+    width: 20px; height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 2px 6px rgba(160, 110, 120, .25);
+    transition: transform .18s ease;
+  }
+  .switch-row input:checked + .switch { background: var(--rose); }
+  .switch-row input:checked + .switch::after { transform: translateX(18px); }
+  .switch-row input:disabled + .switch { opacity: .45; }
+  .always-on {
+    flex: none;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: var(--rose-soft);
+    color: var(--rose-deep);
+    font-size: 10.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  /* ── 快门 ── */
+  .shutter {
+    position: relative;
+    width: 100%;
+    margin-top: 6px;
+    padding: 17px 18px 15px;
+    border: 0;
+    border-radius: 26px;
+    background: linear-gradient(145deg, #e6b4bd 0%, #cf8b98 100%);
+    color: #fff;
+    display: flex; flex-direction: column; align-items: center; gap: 1px;
+    box-shadow: 0 14px 28px rgba(196, 128, 142, .34), inset 0 1px 0 rgba(255, 255, 255, .55);
+    overflow: hidden;
+    transition: transform .15s ease, opacity .15s ease;
+  }
+  .shutter::after {
+    content: "";
+    position: absolute; inset: 6px;
+    border: 1.5px dashed rgba(255, 255, 255, .52);
+    border-radius: 20px;
+    pointer-events: none;
+  }
+  .shutter:active { transform: scale(.985); }
+  .shutter:disabled { opacity: .62; }
+  .shutter-ico { width: 26px; height: 26px; margin-bottom: 2px; }
+  .shutter-text { font-size: 18px; font-weight: 800; letter-spacing: 3px; }
+  .shutter-sub { font-size: 10px; letter-spacing: 1.5px; opacity: .82; }
+  .foot-hint { margin: 10px 6px 0; text-align: center; font-size: 10.5px; line-height: 1.6; color: var(--muted); }
+
+  /* ── 照片墙 ── */
+  .wall-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 4px 2px 16px; }
+  .wall-head h2 { font-size: 20px; letter-spacing: 2px; }
+  .wall-head p { margin-top: 4px; font-size: 11px; color: var(--muted); }
+  .wall-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 13px;
+    padding-top: 8px;
+  }
+  .photo-card {
+    position: relative;
+    width: 100%;
+    padding: 8px 8px 11px;
+    border: 0;
+    background: #fff;
+    border-radius: 5px;
+    box-shadow: 0 8px 20px rgba(170, 120, 130, .16);
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    transform: rotate(-1.2deg);
+    transition: transform .16s ease, box-shadow .16s ease;
+  }
+  .photo-card:nth-child(2n) { transform: rotate(1.4deg); }
+  .photo-card:active { transform: scale(.975) rotate(0deg); }
+  .photo-card .tape {
+    position: absolute; top: -7px; left: 50%;
+    width: 48px; height: 14px;
+    margin-left: -24px;
+    border-radius: 2px;
+    background: rgba(235, 190, 199, .62);
+    transform: rotate(2deg);
+  }
+  .photo-card:nth-child(2n) .tape { transform: rotate(-3deg); background: rgba(222, 206, 227, .6); }
+  .photo-card .ph {
+    position: relative;
+    aspect-ratio: 1 / 1.08;
+    display: grid; place-items: center;
+    border-radius: 2px;
+    background: #f5e6e6;
+    overflow: hidden;
+    color: #dcb8be;
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: 2px;
+  }
+  .photo-card .ph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .3s ease; }
+  .photo-card .ph img.ready { opacity: 1; }
+  .photo-card .cap {
+    margin-top: 8px;
+    font-size: 11.5px;
+    line-height: 1.35;
+    color: var(--ink);
+    word-break: break-all;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .photo-card .mini-meta {
+    display: flex; align-items: center; justify-content: space-between; gap: 5px;
+    margin-top: 4px;
+    font-size: 9.5px;
+    color: var(--muted);
+  }
+  .msg-count {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #f8ebed;
+    color: #b07a84;
+    white-space: nowrap;
+  }
+  .msg-count svg { width: 9px; height: 9px; }
+  .wall-empty { padding: 52px 22px; text-align: center; color: var(--muted); font-size: 12.5px; line-height: 1.9; }
+  .empty-frame {
+    width: 116px; height: 138px;
+    margin: 0 auto 16px;
+    display: grid; place-items: center;
+    border: 2px dashed var(--line-strong);
+    border-radius: 8px;
+    background: rgba(255, 250, 248, .8);
+    color: #e2b8bf;
+    transform: rotate(-4deg);
+  }
+  .empty-frame svg { width: 34px; height: 34px; }
+
+  /* ── 底部标签 ── */
+  .tabbar {
+    position: fixed;
+    left: 50%; bottom: 0;
+    z-index: 30;
+    width: 100%; max-width: 560px;
+    padding: 8px 22px calc(8px + env(safe-area-inset-bottom, 0px));
+    display: flex; gap: 10px;
+    transform: translateX(-50%);
+    background: linear-gradient(180deg, rgba(251, 243, 241, 0) 0%, rgba(251, 243, 241, .94) 34%, rgba(251, 243, 241, .99) 100%);
+    backdrop-filter: blur(10px);
+  }
+  .tab {
+    flex: 1;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 10px 0;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 1px;
+  }
+  .tab svg { width: 17px; height: 17px; }
+  .tab.active {
+    background: #fff;
+    border-color: var(--line);
+    color: var(--rose-deep);
+    box-shadow: var(--shadow-soft);
+  }
+
+  /* ── 底部弹层 ── */
+  .sheet-mask {
+    position: fixed; inset: 0;
+    z-index: 50;
+    display: flex; align-items: flex-end;
+    background: rgba(92, 62, 68, .28);
+    backdrop-filter: blur(4px);
+    opacity: 0;
+    transition: opacity .2s ease;
+  }
+  .sheet-mask.show { opacity: 1; }
+  .sheet {
+    width: 100%; max-width: 560px;
+    max-height: 90vh;
+    margin: 0 auto;
+    padding: 10px 18px calc(20px + env(safe-area-inset-bottom, 0px));
+    background: var(--card);
+    border-radius: 26px 26px 0 0;
+    box-shadow: 0 -12px 40px rgba(120, 80, 90, .2);
+    overflow-y: auto;
+    transform: translateY(24px);
+    transition: transform .22s ease;
+  }
+  .sheet-mask.show .sheet { transform: translateY(0); }
+  .sheet-grip { width: 38px; height: 4px; margin: 2px auto 12px; border-radius: 999px; background: #ecd4d7; }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .sheet-head h3 { font-size: 16px; letter-spacing: 1px; }
+  .close {
+    width: 30px; height: 30px;
+    display: grid; place-items: center;
+    border: 0; border-radius: 50%;
+    background: #f7e8ea;
+    color: #a97d84;
+    font-size: 18px;
+    line-height: 1;
+  }
+  .field { margin-bottom: 14px; }
+  .field > label { display: block; margin: 0 2px 7px; font-size: 12px; font-weight: 700; color: var(--ink-soft); }
+  .field select {
+    width: 100%;
+    padding: 12px 13px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #fffdfc;
+    outline: none;
+    appearance: none;
+  }
+  .user-box {
+    padding: 13px;
+    margin-bottom: 16px;
+    background: #fff3f3;
+    border: 1px solid #f0dcdd;
+    border-radius: 16px;
+  }
+  .user-box strong { display: block; font-size: 13px; }
+  .user-box p { margin-top: 4px; font-size: 11px; line-height: 1.6; color: var(--muted); white-space: pre-wrap; }
+  .primary-btn {
+    width: 100%;
+    padding: 13px;
+    border: 0;
+    border-radius: 16px;
+    background: linear-gradient(145deg, #e6b4bd, #cf8b98);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    box-shadow: 0 8px 18px rgba(196, 128, 142, .28);
+  }
+  .primary-btn:disabled { opacity: .55; }
+  .ghost-btn {
+    flex: 1;
+    padding: 12px 10px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #fff;
+    color: var(--ink-soft);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  /* ── 成片 ── */
+  .result-photo {
+    position: relative;
+    max-width: 292px;
+    margin: 4px auto 18px;
+    padding: 9px 9px 40px;
+    background: #fff;
+    border-radius: 4px;
+    box-shadow: 0 12px 28px rgba(160, 110, 120, .2);
+    transform: rotate(-1deg);
+  }
+  .result-photo img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 2px; background: #f5e6e6; display: block; }
+  .result-photo .caption {
+    position: absolute; left: 0; right: 0; bottom: 12px;
+    text-align: center;
+    color: #c08b94;
+    font-size: 11px;
+    letter-spacing: 2px;
+  }
+  .result-sticker {
+    position: absolute; top: -10px; right: -8px;
+    width: 34px; height: 34px;
+    display: grid; place-items: center;
+    border-radius: 50%;
+    background: #f6dfe2;
+    border: 2px solid #fff;
+    color: #cf8b98;
+    box-shadow: 0 4px 10px rgba(190, 138, 148, .25);
+    transform: rotate(10deg);
+  }
+  .result-sticker svg { width: 17px; height: 17px; }
+  .name-field { margin-bottom: 14px; }
+  .name-field label { display: block; margin: 0 2px 7px; font-size: 11.5px; font-weight: 700; color: var(--ink-soft); }
+  .name-field input {
+    width: 100%;
+    padding: 12px 13px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #fffdfc;
+    outline: none;
+  }
+  .name-field input:focus { border-color: #e3b3bd; box-shadow: 0 0 0 3px rgba(215, 154, 165, .12); }
+  .result-actions { display: flex; gap: 8px; }
+  .result-actions .primary-btn { flex: 1.35; width: auto; padding: 12px 8px; letter-spacing: 1px; }
+  .prompt-details { margin: 0 2px 14px; font-size: 10.5px; color: var(--muted); }
+  .prompt-details summary { cursor: pointer; font-weight: 700; color: var(--ink-soft); }
+  .prompt-details pre {
+    margin-top: 7px;
+    padding: 10px;
+    border-radius: 12px;
+    background: #fbf0f1;
+    color: #8a6f74;
+    font-size: 10px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 120px;
+    overflow-y: auto;
+  }
+
+  /* ── 照片详情 ── */
+  .detail-photo {
+    margin: 0 auto 14px;
+    padding: 8px 8px 28px;
+    max-width: 320px;
+    background: #fff;
+    border-radius: 4px;
+    box-shadow: 0 10px 24px rgba(160, 110, 120, .18);
+    transform: rotate(-.8deg);
+  }
+  .detail-photo img { width: 100%; max-height: 42vh; object-fit: contain; border-radius: 2px; background: #f5e6e6; display: block; }
+  .detail-name { font-size: 16px; letter-spacing: 1px; text-align: center; }
+  .detail-meta { margin-top: 4px; text-align: center; font-size: 10.5px; color: var(--muted); }
+  .msg-list {
+    display: flex; flex-direction: column; gap: 8px;
+    max-height: 27vh;
+    padding: 14px 2px 10px;
+    overflow-y: auto;
+  }
+  .msg-empty { padding: 18px 0; text-align: center; font-size: 11.5px; color: var(--muted); line-height: 1.7; }
+  .msg {
+    max-width: 84%;
+    padding: 9px 12px;
+    border-radius: 15px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    word-break: break-word;
+  }
+  .msg.user { align-self: flex-end; background: #f6dde1; border-bottom-right-radius: 4px; }
+  .msg.character { align-self: flex-start; background: #fff; border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .msg .who { display: block; margin-bottom: 2px; font-size: 9.5px; color: var(--muted); }
+  .msg-input-row { display: flex; gap: 8px; margin-top: 2px; }
+  .msg-input-row input {
+    flex: 1; min-width: 0;
+    padding: 11px 13px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #fffdfc;
+    outline: none;
+  }
+  .msg-input-row input:focus { border-color: #e3b3bd; box-shadow: 0 0 0 3px rgba(215, 154, 165, .12); }
+  .send-btn {
+    flex: none;
+    padding: 0 17px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--rose);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+  }
+  .send-btn:disabled { opacity: .5; }
+  .reply-btn {
+    width: 100%;
+    margin-top: 9px;
+    padding: 10px;
+    border: 1px dashed var(--line-strong);
+    border-radius: 14px;
+    background: #fff7f6;
+    color: var(--rose-deep);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .reply-btn:disabled { opacity: .55; }
+
+  /* ── Loading / Flash / Toast ── */
+  .loading {
+    position: fixed; inset: 0;
+    z-index: 80;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 15px;
+    background: rgba(255, 247, 245, .86);
+    backdrop-filter: blur(7px);
+    color: var(--ink-soft);
+  }
+  .aperture {
+    width: 60px; height: 60px;
+    border-radius: 50%;
+    border: 3px solid #f0d5d9;
+    border-top-color: var(--rose);
+    animation: spin 1s linear infinite;
+  }
+  .loading strong { font-size: 13px; letter-spacing: 1px; }
+  .loading small { font-size: 10.5px; color: var(--muted); letter-spacing: .5px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .flash {
+    position: fixed; inset: 0;
+    z-index: 90;
+    background: #fff;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .13s ease;
+  }
+  .flash.on { opacity: .88; }
+  .toast {
+    position: fixed; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    z-index: 100;
+    max-width: 82vw;
+    padding: 9px 16px;
+    border-radius: 999px;
+    background: rgba(106, 81, 85, .93);
+    color: #fff;
+    font-size: 11.5px;
+    line-height: 1.5;
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(-50%, 8px);
+    transition: opacity .18s ease, transform .18s ease;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 360px) {
+    .app { padding-left: 12px; padding-right: 12px; }
+    .brand h1 { font-size: 19px; }
+    .bind-pill { max-width: 42vw; }
+    .wall-grid { gap: 15px 10px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">咔</span>
+      <div>
+        <h1>咔叽</h1>
+        <p>把今天，贴进照片墙</p>
+      </div>
+    </div>
+    <button class="bind-pill" id="bindPill" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-9.2C5 7.7 6.8 6 9 6c1.3 0 2.4.6 3 1.6C12.6 6.6 13.7 6 15 6c2.2 0 4 1.7 4 4.8C19 15.6 12 20 12 20Z"/></svg>
+      <span id="bindPillText">绑定角色</span>
+    </button>
+  </header>
+
+  <main>
+    <section id="boothPage">
+      <div class="bind-card">
+        <div class="bind-avatars">
+          <span class="avatar user" id="userAvatar">我</span>
+          <svg class="bind-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-9.2C5 7.7 6.8 6 9 6c1.3 0 2.4.6 3 1.6C12.6 6.6 13.7 6 15 6c2.2 0 4 1.7 4 4.8C19 15.6 12 20 12 20Z"/></svg>
+          <span class="avatar char" id="charAvatar">TA</span>
+        </div>
+        <div class="bind-info">
+          <strong id="bindTitle">还没有绑定角色</strong>
+          <span id="bindSub">选一个角色，和TA一起拍照</span>
+        </div>
+        <button class="mini-btn" id="changeBindBtn" type="button">更换</button>
+      </div>
+
+      <div class="section">
+        <div class="section-head"><span>谁出镜</span><span class="tiny">一起，或单独</span></div>
+        <div class="mode-row" id="modeRow">
+          <button class="mode-btn active" type="button" data-mode="duo">我们俩</button>
+          <button class="mode-btn" type="button" data-mode="character">只拍TA</button>
+          <button class="mode-btn" type="button" data-mode="user">只拍我</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-head"><span>场景</span><span class="tiny">点一个，或自己写</span></div>
+        <div class="scene-chips" id="sceneChips"></div>
+        <textarea class="scene-input" id="sceneInput" rows="2" maxlength="120" placeholder="比如：下雪的便利店门口，暖黄路灯，呵出白气"></textarea>
+      </div>
+
+      <div class="section">
+        <label class="switch-row">
+          <span class="switch-copy">
+            <b>锁脸</b>
+            <small>用角色的参考图保持长相；只拍我时不生效</small>
+          </span>
+          <input type="checkbox" id="faceLock" checked />
+          <i class="switch"></i>
+        </label>
+        <div class="switch-row">
+          <span class="switch-copy">
+            <b>叠加生图预设</b>
+            <small>自动使用小手机里配置的生图预设提示词</small>
+          </span>
+          <span class="always-on">默认开启</span>
+        </div>
+      </div>
+
+      <div class="section">
+        <input class="extra-input" id="extraInput" maxlength="80" placeholder="还想加点什么？比如：比个耶、抱着一只猫（可不填）" />
+      </div>
+
+      <button class="shutter" id="shutterBtn" type="button">
+        <svg class="shutter-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5h2l1.2-2h9.6l1.2 2h2A1.5 1.5 0 0 1 21.5 10v8A1.5 1.5 0 0 1 20 19.5H4A1.5 1.5 0 0 1 2.5 18v-8A1.5 1.5 0 0 1 4 8.5Z"/><circle cx="12" cy="13.7" r="3.3"/></svg>
+        <span class="shutter-text">咔嚓拍一张</span>
+        <span class="shutter-sub">低饱和粉白 · 大头贴</span>
+      </button>
+      <p class="foot-hint">默认按小手机里的生图预设出片，并优先用角色参考图锁脸。</p>
+    </section>
+
+    <section id="wallPage" hidden>
+      <div class="wall-head">
+        <div>
+          <h2>照片墙</h2>
+          <p id="wallSub">还没贴照片</p>
+        </div>
+        <button class="mini-btn" id="refreshWallBtn" type="button">刷新</button>
+      </div>
+      <div class="wall-grid" id="wallGrid"></div>
+      <div class="wall-empty" id="wallEmpty" hidden>
+        <div class="empty-frame">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5h2l1.2-2h9.6l1.2 2h2A1.5 1.5 0 0 1 21.5 10v8A1.5 1.5 0 0 1 20 19.5H4A1.5 1.5 0 0 1 2.5 18v-8A1.5 1.5 0 0 1 4 8.5Z"/><circle cx="12" cy="13.7" r="3.3"/></svg>
+        </div>
+        还没有照片。<br />去拍一张，把今天贴上来吧。
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button class="tab active" type="button" data-tab="booth">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5h2l1.2-2h9.6l1.2 2h2A1.5 1.5 0 0 1 21.5 10v8A1.5 1.5 0 0 1 20 19.5H4A1.5 1.5 0 0 1 2.5 18v-8A1.5 1.5 0 0 1 4 8.5Z"/><circle cx="12" cy="13.7" r="3.3"/></svg>
+      拍照
+    </button>
+    <button class="tab" type="button" data-tab="wall">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 5 3 3v2H7v-2l3-3-1-5Z"/><path d="M12 13v8"/></svg>
+      照片墙
+    </button>
+  </nav>
+</div>
+
+<!-- 绑定 -->
+<div class="sheet-mask hidden" id="bindSheet">
+  <div class="sheet">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head">
+      <h3>这次和谁一起拍</h3>
+      <button class="close" type="button" data-close="bindSheet" aria-label="关闭">×</button>
+    </div>
+    <div class="field">
+      <label for="charSelect">角色</label>
+      <select id="charSelect"></select>
+    </div>
+    <div class="user-box" id="userBox">
+      <strong>用户</strong>
+      <p>选定角色后，会读取你在该角色下的用户资料。</p>
+    </div>
+    <button class="primary-btn" id="saveBindBtn" type="button">就选TA</button>
+  </div>
+</div>
+
+<!-- 成片 -->
+<div class="sheet-mask hidden" id="resultSheet">
+  <div class="sheet">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head">
+      <h3>冲洗完成</h3>
+      <button class="close" type="button" data-close="resultSheet" aria-label="关闭">×</button>
+    </div>
+    <div class="result-photo">
+      <div class="result-sticker">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-9.2C5 7.7 6.8 6 9 6c1.3 0 2.4.6 3 1.6C12.6 6.6 13.7 6 15 6c2.2 0 4 1.7 4 4.8C19 15.6 12 20 12 20Z"/></svg>
+      </div>
+      <img id="resultImg" alt="刚刚拍好的照片" />
+      <span class="caption">KAJI · 咔叽</span>
+    </div>
+    <div class="name-field">
+      <label for="photoNameInput">给照片起个名字</label>
+      <input id="photoNameInput" maxlength="30" placeholder="比如：雪天便利店 · 我们俩" />
+    </div>
+    <details class="prompt-details" id="promptDetails">
+      <summary>看看这次的生图提示词</summary>
+      <pre id="resultPrompt"></pre>
+    </details>
+    <div class="result-actions">
+      <button class="ghost-btn" id="discardBtn" type="button">弃用</button>
+      <button class="ghost-btn" id="regenBtn" type="button">重新生成</button>
+      <button class="primary-btn" id="wallBtn" type="button">贴到照片墙</button>
+    </div>
+  </div>
+</div>
+
+<!-- 照片详情 -->
+<div class="sheet-mask hidden" id="photoSheet">
+  <div class="sheet">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head">
+      <h3>这张照片</h3>
+      <button class="close" type="button" data-close="photoSheet" aria-label="关闭">×</button>
+    </div>
+    <div class="detail-photo"><img id="detailImg" alt="照片" /></div>
+    <div class="detail-name" id="detailName"></div>
+    <div class="detail-meta" id="detailMeta"></div>
+    <div class="msg-list" id="msgList"></div>
+    <div class="msg-input-row">
+      <input id="msgInput" maxlength="200" placeholder="给这张照片留句话…" />
+      <button class="send-btn" id="sendMsgBtn" type="button">留言</button>
+    </div>
+    <button class="reply-btn" id="charReplyBtn" type="button">让TA回一句</button>
+  </div>
+</div>
+
+<div class="loading hidden" id="loading">
+  <div class="aperture"></div>
+  <strong id="loadingText">正在冲洗照片…</strong>
+  <small>生图通常需要 10～30 秒，请稍等</small>
+</div>
+<div class="flash" id="flash"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var api = window.AiPhone;
+  var $ = function (id) { return document.getElementById(id); };
+
+  var SCENES = [
+    { label: "游乐园夜晚", text: "游乐园夜场，旋转木马和远处的烟花，粉紫色夜灯，微微过曝的闪光灯" },
+    { label: "海边落日", text: "海边落日，橘粉色天空，海风把头发吹乱，逆光柔焦" },
+    { label: "雪天便利店", text: "下雪的便利店门口，暖黄灯箱，手里捧着热饮，呼出白气" },
+    { label: "复古房间", text: "复古卧室，粉白床单和串灯，午后阳光，随手拍的感觉" },
+    { label: "雨后街道", text: "雨后街道，霓虹倒影，透明雨伞，低饱和粉蓝色调" },
+    { label: "生日蛋糕", text: "奶油生日蛋糕前，彩色蜡烛，贴纸和彩带，甜腻的粉白色" },
+    { label: "天台晚风", text: "傍晚天台，城市灯光刚亮，晚风，宽松外套" },
+    { label: "大头贴机", text: "大头贴机里，正对镜头，夸张可爱的表情，白色边框和手写涂鸦" }
+  ];
+
+  var state = {
+    chars: [],
+    charId: "",
+    profile: { name: "你", avatarUrl: "" },
+    personaText: "",
+    mode: "duo",
+    faceLock: true,
+    settingsId: "",
+    photos: [],
+    messages: [],
+    mediaCache: {},
+    mediaPending: {},
+    draft: null,
+    activePhotoId: "",
+    busy: false,
+    replying: false,
+    toastTimer: 0
+  };
+
+  function toast(text) {
+    var el = $("toast");
+    el.textContent = String(text || "");
+    el.classList.add("show");
+    window.clearTimeout(state.toastTimer);
+    state.toastTimer = window.setTimeout(function () { el.classList.remove("show"); }, 2400);
+  }
+  function err(e) {
+    toast(e && e.message ? e.message : String(e || "出了点小问题"));
+  }
+  function showLoading(text) {
+    $("loadingText").textContent = text || "正在冲洗照片…";
+    $("loading").classList.remove("hidden");
+  }
+  function hideLoading() { $("loading").classList.add("hidden"); }
+  function flash() {
+    var el = $("flash");
+    el.classList.add("on");
+    window.setTimeout(function () { el.classList.remove("on"); }, 130);
+  }
+  function openSheet(id) {
+    var el = $(id);
+    el.classList.remove("hidden");
+    window.requestAnimationFrame(function () {
+      window.requestAnimationFrame(function () { el.classList.add("show"); });
+    });
+  }
+  function closeSheet(id) {
+    var el = $(id);
+    el.classList.remove("show");
+    window.setTimeout(function () { el.classList.add("hidden"); }, 200);
+  }
+  function currentChar() {
+    for (var i = 0; i < state.chars.length; i++) {
+      if (state.chars[i].id === state.charId) return state.chars[i];
+    }
+    return null;
+  }
+  function charName() {
+    var c = currentChar();
+    return c && c.name ? c.name : "TA";
+  }
+  function userName() {
+    return (state.profile && state.profile.name) || "你";
+  }
+  function oneLine(text, max) {
+    var value = String(text || "").replace(/\s+/g, " ").trim();
+    if (value.length > max) value = value.slice(0, max) + "…";
+    return value;
+  }
+  function modeLabel(mode) {
+    if (mode === "character") return "只拍TA";
+    if (mode === "user") return "只拍我";
+    return "我们俩";
+  }
+  function participantsText(mode) {
+    mode = mode || state.mode;
+    if (mode === "character") return charName();
+    if (mode === "user") return userName();
+    return userName() + " & " + charName();
+  }
+  function applyAvatar(el, name, url) {
+    el.textContent = "";
+    el.style.backgroundImage = "";
+    if (url && /^(data:|https?:|blob:|\/)/i.test(url)) {
+      el.style.backgroundImage = 'url("' + String(url).replace(/"/g, "%22") + '")';
+    } else {
+      el.textContent = String(name || "?").slice(0, 1);
+    }
+  }
+  function formatDate(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    return (d.getMonth() + 1) + "." + String(d.getDate()).padStart(2, "0");
+  }
+  function currentSceneLabel() {
+    var active = document.querySelector(".scene-chip.active");
+    if (active) return String(active.getAttribute("data-label") || "今日份");
+    var value = $("sceneInput").value.trim();
+    return value ? value.slice(0, 10) : "今日份";
+  }
+  function currentSceneText() {
+    return $("sceneInput").value.trim() || "日常的粉白色房间";
+  }
+
+  // ── 渲染绑定 ──
+  function renderBind() {
+    var c = currentChar();
+    applyAvatar($("userAvatar"), userName(), state.profile && state.profile.avatarUrl);
+    applyAvatar($("charAvatar"), c ? c.name : "TA", c ? c.avatar : "");
+    $("bindPillText").textContent = c ? c.name : "绑定角色";
+    $("bindTitle").textContent = c ? (userName() + " × " + c.name) : "还没有绑定角色";
+    $("bindSub").textContent = c ? "已绑定，可以开始拍照了" : "选一个角色，和TA一起拍照";
+  }
+
+  function renderModes() {
+    var buttons = document.querySelectorAll(".mode-btn");
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].classList.toggle("active", buttons[i].getAttribute("data-mode") === state.mode);
+    }
+    var lock = $("faceLock");
+    lock.disabled = state.mode === "user";
+    if (state.mode === "user") lock.checked = false;
+    else lock.checked = state.faceLock;
+  }
+
+  function renderSceneChips() {
+    var box = $("sceneChips");
+    box.innerHTML = "";
+    SCENES.forEach(function (scene) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "scene-chip";
+      btn.setAttribute("data-label", scene.label);
+      btn.textContent = scene.label;
+      btn.addEventListener("click", function () {
+        var chips = document.querySelectorAll(".scene-chip");
+        for (var i = 0; i < chips.length; i++) chips[i].classList.remove("active");
+        btn.classList.add("active");
+        $("sceneInput").value = scene.text;
+      });
+      box.appendChild(btn);
+    });
+  }
+
+  // ── 数据 ──
+  function loadProfile() {
+    if (!state.charId) {
+      state.profile = { name: "你", avatarUrl: "" };
+      state.personaText = "";
+      return Promise.resolve();
+    }
+    return Promise.all([
+      api.user.getProfile({ characterId: state.charId }).catch(function () { return null; }),
+      api.user.getPersona({ characterId: state.charId }).catch(function () { return null; })
+    ]).then(function (results) {
+      state.profile = results[0] || { name: "你", avatarUrl: "" };
+      state.personaText = (results[1] && results[1].text) || "";
+    });
+  }
+
+  function saveSettings() {
+    var data = {
+      characterId: state.charId,
+      mode: state.mode,
+      scene: $("sceneInput").value.trim(),
+      faceLock: state.faceLock
+    };
+    if (!api || !api.db) return Promise.resolve();
+    var task = state.settingsId
+      ? api.db.update("settings", state.settingsId, data)
+      : api.db.create("settings", data);
+    return task.then(function (row) {
+      if (row && row.id) state.settingsId = row.id;
+    }).catch(function () {});
+  }
+
+  function loadPhotos() {
+    return api.db.list("photos", { limit: 200 }).then(function (rows) {
+      state.photos = (rows || []).slice().sort(function (a, b) {
+        return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+      });
+    }).catch(function () { state.photos = []; });
+  }
+  function loadMessages() {
+    return api.db.list("messages", { limit: 500 }).then(function (rows) {
+      state.messages = rows || [];
+    }).catch(function () { state.messages = []; });
+  }
+  function messagesFor(photoId) {
+    return state.messages.filter(function (m) { return m.photoId === photoId; }).sort(function (a, b) {
+      return String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
+    });
+  }
+  function activePhoto() {
+    for (var i = 0; i < state.photos.length; i++) {
+      if (state.photos[i].id === state.activePhotoId) return state.photos[i];
+    }
+    return null;
+  }
+
+  // ── 图片懒加载 ──
+  function loadMedia(ref) {
+    if (!ref) return Promise.reject(new Error("照片不存在"));
+    if (state.mediaCache[ref]) return Promise.resolve(state.mediaCache[ref]);
+    if (state.mediaPending[ref]) return state.mediaPending[ref];
+    var task = api.media.get({ ref: ref }).then(function (res) {
+      if (!res || !res.dataUrl) throw new Error("照片读取失败");
+      state.mediaCache[ref] = res.dataUrl;
+      return res.dataUrl;
+    }).finally(function () { delete state.mediaPending[ref]; });
+    state.mediaPending[ref] = task;
+    return task;
+  }
+  function observeImage(img, ref) {
+    var apply = function () {
+      loadMedia(ref).then(function (url) {
+        img.src = url;
+        img.classList.add("ready");
+      }).catch(function () {});
+    };
+    if ("IntersectionObserver" in window) {
+      var observer = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            observer.disconnect();
+            apply();
+          }
+        });
+      }, { rootMargin: "220px 0px" });
+      observer.observe(img);
+    } else {
+      apply();
+    }
+  }
+
+  // ── 照片墙 ──
+  function renderWall() {
+    var grid = $("wallGrid");
+    grid.innerHTML = "";
+    $("wallEmpty").hidden = state.photos.length > 0;
+    $("wallSub").textContent = state.photos.length
+      ? state.photos.length + " 张照片，点开看看"
+      : "还没贴照片";
+
+    state.photos.forEach(function (photo) {
+      var card = document.createElement("button");
+      card.type = "button";
+      card.className = "photo-card";
+      card.style.textAlign = "left";
+
+      var tape = document.createElement("span");
+      tape.className = "tape";
+      card.appendChild(tape);
+
+      var ph = document.createElement("div");
+      ph.className = "ph";
+      ph.textContent = "咔叽";
+      var img = document.createElement("img");
+      img.alt = photo.name || "照片";
+      ph.appendChild(img);
+      card.appendChild(ph);
+
+      var cap = document.createElement("div");
+      cap.className = "cap";
+      cap.textContent = photo.name || "未命名照片";
+      card.appendChild(cap);
+
+      var meta = document.createElement("div");
+      meta.className = "mini-meta";
+      var left = document.createElement("span");
+      left.textContent = formatDate(photo.createdAt) + " · " + modeLabel(photo.mode);
+      var count = document.createElement("span");
+      count.className = "msg-count";
+      count.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.3 9.2 9.2 0 0 1-3.4-.6L4 20.5l1.3-4.2A8.1 8.1 0 0 1 4 11.5 8.4 8.4 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5Z"/></svg>';
+      count.appendChild(document.createTextNode(String(messagesFor(photo.id).length)));
+      meta.appendChild(left);
+      meta.appendChild(count);
+      card.appendChild(meta);
+
+      card.addEventListener("click", function () { openPhoto(photo); });
+      grid.appendChild(card);
+      observeImage(img, photo.ref);
+    });
+  }
+
+  function switchTab(name) {
+    var tabs = document.querySelectorAll(".tab");
+    for (var i = 0; i < tabs.length; i++) {
+      tabs[i].classList.toggle("active", tabs[i].getAttribute("data-tab") === name);
+    }
+    $("boothPage").hidden = name !== "booth";
+    $("wallPage").hidden = name !== "wall";
+    if (name === "wall") {
+      Promise.all([loadPhotos(), loadMessages()]).then(renderWall);
+    }
+  }
+
+  // ── 生成 ──
+  function buildPrompt() {
+    var c = currentChar();
+    var charLabel = c && c.name ? c.name : "角色";
+    var charPersona = c && c.persona ? oneLine(c.persona, 120) : "";
+    var userPersona = state.personaText ? oneLine(state.personaText, 100) : "";
+    var style = "日系大头贴和拍立得照片质感，低饱和粉白色调，柔光闪光灯，细腻胶片颗粒，轻微褪色，画面干净，带一点贴纸和手写涂鸦的装饰";
+    var scene = currentSceneText();
+    var userDesc = "用户" + (userName() ? "（" + userName() + "）" : "") + (userPersona ? "，" + userPersona : "");
+    var charDesc = charLabel + (charPersona ? "，" + charPersona : "");
+    var subject;
+    if (state.mode === "character") {
+      subject = "一张单人照片：" + charDesc + "，正对镜头，自然地看着镜头";
+    } else if (state.mode === "user") {
+      subject = "一张单人照片：" + userDesc + "，正对镜头，自然地看着镜头";
+    } else {
+      subject = "一张双人合影：" + userDesc + " 和 " + charDesc + " 并肩站在一起，看向镜头，自然亲密地笑着";
+    }
+    var frame = "构图：大头贴近景，人物居中，四周留出拍立得白边和贴纸位置，背景简洁不抢人";
+    var extra = $("extraInput").value.trim();
+    var parts = [style, scene, subject, frame];
+    if (extra) parts.push("细节：" + extra);
+    return parts.join("。");
+  }
+
+  function shoot() {
+    if (state.busy) return;
+    if (!state.charId) {
+      toast("先绑定一个角色吧");
+      openBindSheet();
+      return;
+    }
+    var prompt = buildPrompt();
+    var useRef = state.faceLock && state.mode !== "user";
+    state.busy = true;
+    $("shutterBtn").disabled = true;
+    flash();
+    showLoading("正在冲洗照片…");
+    api.ai.generateImage({
+      prompt: prompt,
+      characterId: useRef ? state.charId : undefined,
+      useReferenceImage: useRef,
+      timeoutMs: 120000
+    }).then(function (image) {
+      if (!image || !image.dataUrl) throw new Error("没有拿到照片，请检查生图 API 配置");
+      state.draft = {
+        dataUrl: image.dataUrl,
+        mime: image.mimeType || "image/png",
+        prompt: image.prompt || prompt,
+        scene: currentSceneText(),
+        sceneLabel: currentSceneLabel(),
+        mode: state.mode,
+        faceLock: useRef,
+        characterId: state.charId,
+        characterName: charName(),
+        userName: userName(),
+        usedReferenceImage: image.usedReferenceImage === true
+      };
+      $("resultImg").src = state.draft.dataUrl;
+      $("photoNameInput").value = defaultPhotoName();
+      $("resultPrompt").textContent = state.draft.prompt;
+      $("promptDetails").open = false;
+      openSheet("resultSheet");
+      saveSettings();
+    }).catch(function (e) {
+      err(e);
+    }).finally(function () {
+      state.busy = false;
+      $("shutterBtn").disabled = false;
+      hideLoading();
+    });
+  }
+
+  function defaultPhotoName() {
+    return (currentSceneLabel() + " · " + participantsText()).slice(0, 30);
+  }
+
+  function regenerate() {
+    if (state.busy) return;
+    closeSheet("resultSheet");
+    state.draft = null;
+    window.setTimeout(shoot, 240);
+  }
+
+  function discard() {
+    state.draft = null;
+    closeSheet("resultSheet");
+    toast("照片已丢掉");
+  }
+
+  function rememberPhoto(photo) {
+    if (!api.memory || !api.memory.addTimeline) return Promise.resolve();
+    return api.memory.addTimeline({
+      characterId: photo.characterId || state.charId,
+      appLabel: "咔叽",
+      detail: "photo_added",
+      summary: (photo.userName || userName()) + "把照片《" + photo.name + "》贴进了咔叽照片墙（" + (photo.sceneLabel || "日常") + "，" + modeLabel(photo.mode) + "）。",
+      appEventId: "kaji_photo_" + photo.id,
+      data: { photoId: photo.id, photoName: photo.name }
+    }).catch(function () {});
+  }
+
+  function rememberMessage(photo, text) {
+    if (!api.memory || !api.memory.addTimeline) return Promise.resolve();
+    return api.memory.addTimeline({
+      characterId: photo.characterId || state.charId,
+      appLabel: "咔叽",
+      detail: "photo_message",
+      summary: (photo.userName || userName()) + "在照片《" + photo.name + "》下留言：" + text,
+      appEventId: "kaji_photo_message_" + Date.now(),
+      data: { photoId: photo.id, photoName: photo.name }
+    }).catch(function () {});
+  }
+
+  function rememberReply(photo, text) {
+    if (!api.memory || !api.memory.addTimeline) return Promise.resolve();
+    return api.memory.addTimeline({
+      characterId: photo.characterId || state.charId,
+      appLabel: "咔叽",
+      detail: "photo_reply",
+      summary: (photo.characterName || charName()) + "在照片《" + photo.name + "》下回复留言：" + text,
+      appEventId: "kaji_photo_reply_" + Date.now(),
+      data: { photoId: photo.id, photoName: photo.name }
+    }).catch(function () {});
+  }
+
+  function putOnWall() {
+    if (!state.draft) return;
+    var name = $("photoNameInput").value.trim() || defaultPhotoName();
+    var draft = state.draft;
+    showLoading("正在贴到照片墙…");
+    $("wallBtn").disabled = true;
+    api.media.put({ dataUrl: draft.dataUrl }).then(function (stored) {
+      return api.db.create("photos", {
+        name: name,
+        ref: stored.ref,
+        mime: stored.mime || draft.mime,
+        scene: draft.scene,
+        sceneLabel: draft.sceneLabel,
+        mode: draft.mode,
+        faceLock: draft.faceLock,
+        characterId: draft.characterId,
+        characterName: draft.characterName,
+        userName: draft.userName,
+        prompt: draft.prompt,
+        usedReferenceImage: draft.usedReferenceImage,
+        createdAt: new Date().toISOString()
+      });
+    }).then(function (photo) {
+      state.photos.unshift(photo);
+      state.mediaCache[photo.ref] = draft.dataUrl;
+      rememberPhoto(photo);
+      state.draft = null;
+      closeSheet("resultSheet");
+      switchTab("wall");
+      renderWall();
+      toast("贴好啦，照片上墙");
+    }).catch(function (e) {
+      err(e);
+    }).finally(function () {
+      $("wallBtn").disabled = false;
+      hideLoading();
+    });
+  }
+
+  // ── 照片详情与留言 ──
+  function openPhoto(photo) {
+    state.activePhotoId = photo.id;
+    $("detailName").textContent = photo.name || "未命名照片";
+    $("detailMeta").textContent = [
+      formatDate(photo.createdAt),
+      photo.sceneLabel || "日常",
+      modeLabel(photo.mode)
+    ].filter(Boolean).join(" · ");
+    $("detailImg").src = "";
+    $("msgInput").value = "";
+    renderMessages();
+    loadMedia(photo.ref).then(function (url) {
+      $("detailImg").src = url;
+    }).catch(function () {});
+    openSheet("photoSheet");
+    updateReplyBtn();
+  }
+
+  function renderMessages() {
+    var box = $("msgList");
+    box.innerHTML = "";
+    var photo = activePhoto();
+    if (!photo) return;
+    var list = messagesFor(photo.id);
+    if (!list.length) {
+      var empty = document.createElement("div");
+      empty.className = "msg-empty";
+      empty.textContent = "还没有留言。先说点什么，让这张照片留下声音。";
+      box.appendChild(empty);
+      updateReplyBtn();
+      return;
+    }
+    list.forEach(function (m) {
+      var bubble = document.createElement("div");
+      bubble.className = "msg " + (m.role === "character" ? "character" : "user");
+      var who = document.createElement("span");
+      who.className = "who";
+      who.textContent = m.role === "character" ? (photo.characterName || charName()) : (photo.userName || userName());
+      bubble.appendChild(who);
+      bubble.appendChild(document.createTextNode(m.text || ""));
+      box.appendChild(bubble);
+    });
+    box.scrollTop = box.scrollHeight;
+    updateReplyBtn();
+  }
+
+  function updateReplyBtn() {
+    var btn = $("charReplyBtn");
+    if (state.replying) {
+      btn.disabled = true;
+      btn.textContent = "TA正在想怎么回…";
+      return;
+    }
+    var photo = activePhoto();
+    var hasUser = false;
+    if (photo) {
+      hasUser = messagesFor(photo.id).some(function (m) { return m.role === "user"; });
+    }
+    btn.disabled = !hasUser;
+    btn.textContent = hasUser ? "让TA回一句" : "先留句话，TA才知道回什么";
+  }
+
+  function sendMessage() {
+    var photo = activePhoto();
+    var text = $("msgInput").value.trim();
+    if (!photo || !text) return;
+    $("sendMsgBtn").disabled = true;
+    api.db.create("messages", {
+      photoId: photo.id,
+      role: "user",
+      text: text,
+      createdAt: new Date().toISOString()
+    }).then(function (row) {
+      state.messages.push(row);
+      $("msgInput").value = "";
+      renderMessages();
+      renderWall();
+      rememberMessage(photo, text);
+    }).catch(function (e) {
+      err(e);
+    }).finally(function () {
+      $("sendMsgBtn").disabled = false;
+    });
+  }
+
+  function askReply() {
+    var photo = activePhoto();
+    if (!photo || state.replying) return;
+    var list = messagesFor(photo.id);
+    var lastUser = null;
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (list[i].role === "user") { lastUser = list[i]; break; }
+    }
+    if (!lastUser) {
+      toast("先留句话，TA才知道回什么");
+      return;
+    }
+    state.replying = true;
+    updateReplyBtn();
+    var history = list.filter(function (m) { return m.id !== lastUser.id; }).slice(-10).map(function (m) {
+      return {
+        role: m.role === "user" ? "user" : "assistant",
+        content: m.text || "",
+        createdAt: m.createdAt
+      };
+    });
+    var instruction = "你在「咔叽」照片墙看到一张照片，名字是《" + (photo.name || "未命名照片") + "》。"
+      + (photo.sceneLabel ? "照片场景：" + photo.sceneLabel + "。" : "")
+      + (photo.userName || userName()) + "刚刚在这张照片下留言：「" + lastUser.text + "」。"
+      + "请以你的角色身份回复这条留言，像平时聊天一样自然，30字以内，只输出回复正文，不要加引号，不要描写动作或表情。";
+    api.ai.generate({
+      characterId: photo.characterId || state.charId,
+      appTags: ["kaji", "photo_wall"],
+      messages: history,
+      instruction: instruction
+    }).then(function (result) {
+      var text = String((result && result.text) || "").trim();
+      if (!text) throw new Error("TA没有想好怎么回，再试一次吧");
+      return api.db.create("messages", {
+        photoId: photo.id,
+        role: "character",
+        text: text,
+        createdAt: new Date().toISOString()
+      }).then(function (row) {
+        state.messages.push(row);
+        renderMessages();
+        renderWall();
+        rememberReply(photo, text);
+      });
+    }).catch(function (e) {
+      err(e);
+    }).finally(function () {
+      state.replying = false;
+      updateReplyBtn();
+    });
+  }
+
+  // ── 绑定弹层 ──
+  function openBindSheet() {
+    var select = $("charSelect");
+    select.innerHTML = "";
+    if (!state.chars.length) {
+      var opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "还没有角色，先去角色页创建一个";
+      select.appendChild(opt);
+      $("saveBindBtn").disabled = true;
+    } else {
+      state.chars.forEach(function (c) {
+        var item = document.createElement("option");
+        item.value = c.id;
+        item.textContent = c.name || "未命名角色";
+        if (c.id === state.charId) item.selected = true;
+        select.appendChild(item);
+      });
+      $("saveBindBtn").disabled = false;
+      previewBindUser(select.value);
+    }
+    openSheet("bindSheet");
+  }
+
+  function previewBindUser(charId) {
+    if (!charId) {
+      $("userBox").innerHTML = "";
+      var strong = document.createElement("strong");
+      strong.textContent = "用户";
+      var p = document.createElement("p");
+      p.textContent = "还没有可选角色。";
+      $("userBox").appendChild(strong);
+      $("userBox").appendChild(p);
+      return;
+    }
+    $("userBox").innerHTML = "";
+    var title = document.createElement("strong");
+    title.textContent = "正在读取用户资料…";
+    var desc = document.createElement("p");
+    desc.textContent = "";
+    $("userBox").appendChild(title);
+    $("userBox").appendChild(desc);
+    Promise.all([
+      api.user.getProfile({ characterId: charId }).catch(function () { return null; }),
+      api.user.getPersona({ characterId: charId }).catch(function () { return null; })
+    ]).then(function (results) {
+      var profile = results[0] || { name: "你" };
+      var persona = results[1] || {};
+      title.textContent = "用户：" + (profile.name || "你");
+      desc.textContent = persona.text ? oneLine(persona.text, 120) : "这个角色下还没有填写用户人设。";
+    });
+  }
+
+  function saveBind() {
+    var charId = $("charSelect").value;
+    if (!charId) return;
+    state.charId = charId;
+    state.settingsId = state.settingsId || "";
+    return loadProfile().then(function () {
+      renderBind();
+      saveSettings();
+      closeSheet("bindSheet");
+      toast("已绑定 " + charName());
+    }).catch(err);
+  }
+
+  // ── 事件 ──
+  function bindEvents() {
+    $("bindPill").addEventListener("click", openBindSheet);
+    $("changeBindBtn").addEventListener("click", openBindSheet);
+    $("saveBindBtn").addEventListener("click", saveBind);
+    $("charSelect").addEventListener("change", function () { previewBindUser(this.value); });
+    $("shutterBtn").addEventListener("click", shoot);
+    $("regenBtn").addEventListener("click", regenerate);
+    $("discardBtn").addEventListener("click", discard);
+    $("wallBtn").addEventListener("click", putOnWall);
+    $("refreshWallBtn").addEventListener("click", function () {
+      Promise.all([loadPhotos(), loadMessages()]).then(function () {
+        renderWall();
+        toast("照片墙已刷新");
+      });
+    });
+    $("sendMsgBtn").addEventListener("click", sendMessage);
+    $("msgInput").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); sendMessage(); }
+    });
+    $("charReplyBtn").addEventListener("click", askReply);
+
+    var tabs = document.querySelectorAll(".tab");
+    for (var i = 0; i < tabs.length; i++) {
+      tabs[i].addEventListener("click", function () { switchTab(this.getAttribute("data-tab")); });
+    }
+    var modes = document.querySelectorAll(".mode-btn");
+    for (var j = 0; j < modes.length; j++) {
+      modes[j].addEventListener("click", function () {
+        state.mode = this.getAttribute("data-mode");
+        renderModes();
+        saveSettings();
+      });
+    }
+    $("faceLock").addEventListener("change", function () {
+      state.faceLock = this.checked;
+      saveSettings();
+    });
+    $("sceneInput").addEventListener("input", function () {
+      var chips = document.querySelectorAll(".scene-chip");
+      for (var k = 0; k < chips.length; k++) chips[k].classList.remove("active");
+    });
+    var closers = document.querySelectorAll("[data-close]");
+    for (var m = 0; m < closers.length; m++) {
+      closers[m].addEventListener("click", function () {
+        closeSheet(this.getAttribute("data-close"));
+      });
+    }
+    var masks = ["bindSheet", "resultSheet", "photoSheet"];
+    masks.forEach(function (id) {
+      $(id).addEventListener("click", function (e) {
+        if (e.target === this) closeSheet(id);
+      });
+    });
+  }
+
+  // ── 启动 ──
+  function boot() {
+    if (!api) {
+      toast("APP 运行环境未就绪，请重新打开咔叽");
+      return;
+    }
+    bindEvents();
+    renderSceneChips();
+    renderModes();
+
+    var launchContext = api.app && api.app.getLaunchContext
+      ? api.app.getLaunchContext().catch(function () { return null; })
+      : Promise.resolve(null);
+
+    Promise.all([
+      api.characters.list().catch(function () { return []; }),
+      api.db.list("settings", { limit: 1 }).catch(function () { return []; }),
+      launchContext
+    ]).then(function (results) {
+      var chars = results[0] || [];
+      var settings = (results[1] && results[1][0]) || null;
+      var launch = results[2] || null;
+      state.chars = chars;
+      if (settings) {
+        state.settingsId = settings.id || "";
+        state.mode = settings.mode || "duo";
+        if (settings.scene) $("sceneInput").value = settings.scene;
+        state.faceLock = settings.faceLock !== false;
+      }
+      var preferred = (launch && launch.characterId) || (settings && settings.characterId) || (chars[0] && chars[0].id) || "";
+      if (preferred && !chars.some(function (c) { return c.id === preferred; })) preferred = (chars[0] && chars[0].id) || "";
+      state.charId = preferred;
+      return loadProfile().then(function () {
+        renderBind();
+        renderModes();
+        return Promise.all([loadPhotos(), loadMessages()]);
+      }).then(function () {
+        renderWall();
+      });
+    }).catch(function (e) {
+      err(e);
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+</body>
+</html>

@@ -96,11 +96,11 @@ export function DailyAgendaApp({ onClose, onNotice }: { onClose: () => void; onN
         </div>
 
         <section className="daily-agenda-controls" aria-label="日程设置">
-          <label><span>角色</span><select value={config.characterId} onChange={e => update({ characterId: e.target.value })}>
+          <label><span>角色</span><span className="daily-agenda-selected">{character?.name || "选择角色"}</span><select aria-label="选择日程角色" value={config.characterId} onChange={e => update({ characterId: e.target.value })}>
             <option value="">选择角色</option>
             {characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select><ChevronRight size={16} /></label>
-          <label><span>规划 API</span><select value={config.apiConfigId} onChange={e => update({ apiConfigId: e.target.value })}>
+          <label><span>规划 API</span><span className="daily-agenda-selected">{apis.find(api => api.id === config.apiConfigId)?.name || "跟随角色聊天 API"}</span><select aria-label="选择日程规划 API" value={config.apiConfigId} onChange={e => update({ apiConfigId: e.target.value })}>
             <option value="">跟随角色聊天 API</option>
             {apis.map(api => <option key={api.id} value={api.id}>{api.name}</option>)}
           </select><ChevronRight size={16} /></label>

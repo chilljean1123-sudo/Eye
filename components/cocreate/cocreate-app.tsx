@@ -1680,24 +1680,18 @@ export function CoCreateApp({ onClose, onNotice }: CoCreateAppProps) {
     }
   }
 
-  function exportManuscriptTxt(): void {
+  async function exportManuscriptTxt(): Promise<void> {
     if (!hasExportableContent(session)) {
       setStatus("暂无正文可导出。");
       return;
     }
     try {
       const blob = new Blob([buildExportText(session)], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${safeExportFileName(session.title)}.txt`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-      setStatus("TXT 已导出。");
-    } catch {
-      setError("无法导出 TXT。");
+      const { downloadFile } = await import("@/lib/download-utils");
+      await downloadFile(blob, `${safeExportFileName(session.title)}.txt`);
+      setStatus("TXT 已保存。");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "无法导出 TXT。");
     }
   }
 
@@ -2436,7 +2430,7 @@ export function CoCreateApp({ onClose, onNotice }: CoCreateAppProps) {
                 </div>
               </section>
             )}
-            <button type="button" className="cocreate-export-button" onClick={exportManuscriptTxt}>
+            <button type="button" className="cocreate-export-button" onClick={() => void exportManuscriptTxt()}>
               <Copy size={14} />
               EXPORT TXT // 导出完整故事
             </button>

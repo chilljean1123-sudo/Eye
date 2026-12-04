@@ -36,6 +36,7 @@ export function MediaPreviewOverlay({
 }) {
     // 保存要重新拉一次图片，慢网络下会卡一下——按钮上给个状态
     const [saving, setSaving] = useState(false);
+    const [saveError, setSaveError] = useState("");
     if (typeof document === "undefined") return null;
     return createPortal(
         <div
@@ -61,9 +62,12 @@ export function MediaPreviewOverlay({
                             e.stopPropagation();
                             e.preventDefault();
                             setSaving(true);
+                            setSaveError("");
                             try {
                                 const { downloadUrl } = await import("@/lib/download-utils");
                                 await downloadUrl(imageUrl, saveFilename);
+                            } catch (error) {
+                                setSaveError(error instanceof Error ? error.message : "图片保存失败");
                             } finally {
                                 setSaving(false);
                             }
@@ -87,6 +91,7 @@ export function MediaPreviewOverlay({
                     </button>
                 )}
             </div>
+            {saveError && <div role="alert" style={{ color: "#fff", fontSize: 13, textAlign: "center" }} onClick={e => e.stopPropagation()}>{saveError}</div>}
         </div>,
         document.body,
     );

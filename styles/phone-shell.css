@@ -162,6 +162,7 @@
 
 .phone-status-bar {
   position: absolute;
+  pointer-events: none;
   top: var(--status-bar-top, 12px);
   left: 0;
   right: 0;

@@ -1355,19 +1355,15 @@ export function ResourceHubApp({ onClose, onNotice }: { onClose: () => void; onN
                             <textarea className="rh-input rh-key-text" readOnly rows={3} value={exportKeyBundle(identityKey)}
                                 onFocus={e => e.currentTarget.select()} />
                             <div className="rh-key-backup-actions">
-                                <button className="rh-btn" onClick={() => {
+                                <button className="rh-btn" onClick={async () => {
                                     try {
                                         const blob = new Blob([exportKeyBundle(identityKey)], { type: "text/plain;charset=utf-8" });
-                                        const url = URL.createObjectURL(blob);
-                                        const anchor = document.createElement("a");
-                                        anchor.href = url;
-                                        anchor.download = "小手机摊主钥匙.txt";
-                                        anchor.click();
-                                        setTimeout(() => URL.revokeObjectURL(url), 4000);
+                                        const { downloadFile } = await import("@/lib/download-utils");
+                                        await downloadFile(blob, "小手机摊主钥匙.txt");
                                         setKeyBackupTouched(true);
-                                        showToast("已开始保存，请确认文件存好了");
-                                    } catch {
-                                        showToast("保存失败，请用「复制钥匙」");
+                                        showToast("钥匙文件已保存");
+                                    } catch (error) {
+                                        showToast(error instanceof Error ? error.message : "保存失败，请用「复制钥匙」");
                                     }
                                 }}>保存为文件</button>
                                 <button className="rh-btn" onClick={async () => {

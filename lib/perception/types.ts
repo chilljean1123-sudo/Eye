@@ -66,7 +66,15 @@ export type PerceptionCapability =
    * 开关列表（buildCapabilityRows 的 ids 是硬编码的）：它没有开关，
    * 能不能做由「操作设备」那边的逐动作开关决定。
    */
-  | "deviceAction";
+  | "deviceAction"
+  | "notificationAccess";
+
+export type NotificationPerceptionMode = "existence" | "sender" | "content";
+export type NotificationPerceptionRule = {
+  package: string;
+  label: string;
+  mode: NotificationPerceptionMode;
+};
 
 export const PERCEPTION_CAPABILITY_LABEL: Record<PerceptionCapability, string> = {
   battery: "电量与充电",
@@ -81,6 +89,7 @@ export const PERCEPTION_CAPABILITY_LABEL: Record<PerceptionCapability, string> =
   returnToPhone: "回到手机提醒",
   lifeRhythm: "作息与习惯",
   deviceAction: "设备操作",
+  notificationAccess: "通知感知",
 };
 
 export const PERCEPTION_CAPABILITY_DESC: Record<PerceptionCapability, string> = {
@@ -96,6 +105,7 @@ export const PERCEPTION_CAPABILITY_DESC: Record<PerceptionCapability, string> = 
   returnToPhone: "离开一段时间后回到小手机时，给角色一个「TA 回来了」的信号。纯网页实现，无需额外权限。",
   lifeRhythm: "深夜还醒着、今天第一次打开小手机、很久没来聊天时给角色一个信号。纯网页实现，无需额外权限。",
   deviceAction: "角色在真实手机上执行的动作（手电筒、音量、亮度、勿扰、打开应用等），记进流水供你回查。",
+  notificationAccess: "Android 需要单独开启“通知使用权”（它与无障碍权限分开）；按你选择的 App 读取通知，可只知道有通知、读取发送者或读取正文。",
 };
 
 export type PerceptionConfig = {
@@ -151,6 +161,12 @@ export type PerceptionConfig = {
   queryCooldownMinutes: number;
   /** 是否把聚合后的设备快照同步到云端，供角色离线生成时参考。默认关。 */
   cloudSyncEnabled: boolean;
+  /** Android 通知感知：需要用户手动授予通知使用权。 */
+  notificationUseAiReaction: boolean;
+  /** Android 通知感知在网页退到后台时是否继续触发角色反应。 */
+  notificationWhenBackground: boolean;
+  /** 允许读取哪些 App 的通知以及读取粒度。 */
+  notificationRules: NotificationPerceptionRule[];
 };
 
 export const PERCEPTION_DEFAULTS: PerceptionConfig = {
@@ -173,6 +189,9 @@ export const PERCEPTION_DEFAULTS: PerceptionConfig = {
   injectStatus: false,
   queryCooldownMinutes: 5,
   cloudSyncEnabled: false,
+  notificationUseAiReaction: true,
+  notificationWhenBackground: true,
+  notificationRules: [],
 };
 
 export const PERCEPTION_LIMITS = {

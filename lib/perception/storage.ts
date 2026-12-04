@@ -10,6 +10,8 @@ import {
   type AppUsageOverride,
   type PerceptionCapability,
   type PerceptionConfig,
+  type NotificationPerceptionRule,
+  type NotificationPerceptionMode,
   type PerceptionLogEntry,
   type PerceptionStatusSnapshot,
 } from "./types";
@@ -25,6 +27,20 @@ registerKvMigration(STATE_KEY);
 registerKvMigration(STATUS_KEY);
 
 const LOG_LIMIT = 60;
+
+function sanitizeNotificationRules(raw: unknown): NotificationPerceptionRule[] {
+  if (!Array.isArray(raw)) return [];
+  const out: NotificationPerceptionRule[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const value = item as Partial<NotificationPerceptionRule>;
+    const pkg = String(value.package ?? "").trim();
+    if (!pkg) continue;
+    const mode: NotificationPerceptionMode = value.mode === "sender" || value.mode === "content" ? value.mode : "existence";
+    out.push({ package: pkg.slice(0, 200), label: String(value.label ?? pkg).trim().slice(0, 120) || pkg, mode });
+  }
+  return out.slice(0, 80);
+}
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
   const n = Number(value);
@@ -87,6 +103,9 @@ export function loadPerceptionConfig(): PerceptionConfig {
       injectStatus: parsed.injectStatus === true,
       queryCooldownMinutes: clamp(parsed.queryCooldownMinutes, PERCEPTION_LIMITS.queryCooldownMinutes.min, PERCEPTION_LIMITS.queryCooldownMinutes.max, PERCEPTION_DEFAULTS.queryCooldownMinutes),
       cloudSyncEnabled: parsed.cloudSyncEnabled === true,
+      notificationUseAiReaction: parsed.notificationUseAiReaction !== false,
+      notificationWhenBackground: parsed.notificationWhenBackground !== false,
+      notificationRules: sanitizeNotificationRules(parsed.notificationRules),
     };
   } catch {
     return { ...PERCEPTION_DEFAULTS };

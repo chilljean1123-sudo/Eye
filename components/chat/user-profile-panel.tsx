@@ -8,7 +8,7 @@ import {
     getDefaultFollowUpConfig,
     resolveUserIdentity,
 } from "@/lib/settings-storage";
-import { loadChatAppSettings, saveChatAppSettings } from "@/lib/chat-storage";
+import { loadChatAppSettings, saveChatAppSettings, type ChatSoundsConfig, type ChatSoundKind, type ChatSoundConfig } from "@/lib/chat-storage";
 import type { UserIdentity } from "@/components/settings/user-identity";
 import { getApiLogs, clearApiLogs, type DebugInfo } from "@/lib/chat-engine";
 import type { FollowUpConfig } from "@/lib/settings-storage";
@@ -35,6 +35,8 @@ import { addChatContact, createOrGetSession } from "@/lib/chat-storage";
 import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
 import { formatWalletAmount, getWalletBalance, loadWalletState, WALLET_UPDATED_EVENT } from "@/lib/wallet-storage";
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
+import { ChatSoundRows } from "./chat-sound-editor";
+import { previewChatSound } from "@/lib/chat-sound";
 import {
     Loader2,
     Bell,
@@ -61,6 +63,7 @@ import {
     ThumbsUp,
     Trash2,
     User,
+    Volume2,
     type LucideIcon,
 } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
@@ -145,6 +148,23 @@ function isBrowserNotificationGranted(): boolean {
         && Notification.permission === "granted";
 }
 
+function ProfileChatSoundSettings({ onBack }: { onBack: () => void }) {
+    const [sounds, setSounds] = useState<ChatSoundsConfig>(() => loadChatAppSettings().globalChatSounds || {});
+    const changeSound = (kind: ChatSoundKind, patch: Partial<ChatSoundConfig>) => {
+        setSounds(current => {
+            const next: ChatSoundsConfig = { ...current, [kind]: { ...current[kind], ...patch } };
+            saveChatAppSettings({ ...loadChatAppSettings(), globalChatSounds: next });
+            return next;
+        });
+    };
+    return <PageShell title="自定义提示音" onBack={onBack} className="absolute inset-0 z-[110]">
+        <div className="page-menu profile-settings-menu">
+            <p className="menu-group-desc mx-2">设置角色消息、发送消息和通话的声音。音频只保存在本机，可上传文件或填写音频链接。</p>
+            <ChatSoundRows sounds={sounds} onChange={changeSound} onPreview={kind => { void previewChatSound(kind); }} />
+        </div>
+    </PageShell>;
+}
+
 /* ══════════════════════════════════════════
    Main export
    ══════════════════════════════════════════ */
@@ -161,6 +181,7 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
     const [notifHint, setNotifHint] = useState<string | null>(null);
     const [notifChecking, setNotifChecking] = useState(false);
     const [showPushSettings, setShowPushSettings] = useState(false);
+    const [showChatSoundSettings, setShowChatSoundSettings] = useState(false);
     const [enterToSendEnabled, setEnterToSendEnabled] = useState(false);
     const [callVibrationEnabled, setCallVibrationEnabled] = useState(true);
     const [userStats, setUserStats] = useState({ chats: 0, moments: 0, visitors: 1234 });
@@ -256,6 +277,9 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
     }
     if (showPushSettings) {
         return <OfflinePushSettingsPage onBack={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false })); setShowPushSettings(false); }} />;
+    }
+    if (showChatSoundSettings) {
+        return <ProfileChatSoundSettings onBack={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false })); setShowChatSoundSettings(false); }} />;
     }
     if (showPluginManager) {
         return (
@@ -421,6 +445,14 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
                             <div className="flex flex-col flex-1 text-left gap-0.5">
                                 <span className="ts-14 font-semibold text-[var(--c-text-title)]">离线推送与定时消息</span>
                                 <span className="ts-11 text-[var(--c-text)] opacity-70">关掉后台也能收到推送、安静时段、定时主动消息</span>
+                            </div>
+                            <ChevronRight size={16} className="text-[var(--c-icon)] opacity-50" />
+                        </button>
+                        <button className="flex items-center gap-3 py-3.5 w-full border-t border-[color-mix(in_srgb,var(--c-card-border)_20%,transparent)]" onClick={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: true })); setShowChatSoundSettings(true); }}>
+                            <Volume2 size={18} className="text-[var(--c-icon)] opacity-70" strokeWidth={1.25}/>
+                            <div className="flex flex-col flex-1 text-left gap-0.5">
+                                <span className="ts-14 font-semibold text-[var(--c-text-title)]">自定义提示音</span>
+                                <span className="ts-11 text-[var(--c-text)] opacity-70">消息、发送、来电、挂断音效</span>
                             </div>
                             <ChevronRight size={16} className="text-[var(--c-icon)] opacity-50" />
                         </button>

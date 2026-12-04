@@ -42,7 +42,7 @@ type ShellBridgeLike = {
 };
 
 /** 原生浮窗事件 */
-export type ShellOverlayAction = "restore" | "hangup" | "reply" | "tick" | "needPermission" | "accessibility" | "foregroundApp" | "screenshot" | "checkIn" | "userReply";
+export type ShellOverlayAction = "restore" | "hangup" | "reply" | "tick" | "needPermission" | "accessibility" | "foregroundApp" | "screenshot" | "checkIn" | "userReply" | "notificationPerception";
 
 export type ShellOverlayEvent = {
     action: ShellOverlayAction;
@@ -74,6 +74,14 @@ export type ShellOverlayEvent = {
     reply?: string;
     /** action='userReply'：用户从通知栏直接回复，待发消息落在哪个会话 */
     sessionId?: string;
+    /** Android 通知感知事件：原生只在用户白名单允许的粒度下填充。 */
+    notificationId?: string;
+    notificationPackage?: string;
+    notificationAppLabel?: string;
+    notificationMode?: "existence" | "sender" | "content";
+    notificationTitle?: string;
+    notificationText?: string;
+    notificationPostedAt?: number;
 };
 
 /** 原生事件到达时触发（跨页面/跨组件订阅用） */

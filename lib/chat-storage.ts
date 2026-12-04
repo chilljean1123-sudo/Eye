@@ -66,6 +66,8 @@ export type ChatSession = {
      * 关掉就只调一次 API，那一轮没摘要（不进短期记忆的事件流）。按次计费的接口想省一半调用时关它。
      */
     offlineSummaryRetry?: boolean;
+    /** 私聊角色专属提示音；未设置的项目继承全局聊天提示音。 */
+    sounds?: ChatSoundsConfig;
     // Group chat fields
     isGroup?: boolean;
     groupName?: string;
@@ -81,6 +83,27 @@ export type ChatSession = {
 
 export type ChatMessageStatus = "sending" | "sent" | "read" | "failed";
 export type ChatMessageRole = "user" | "assistant" | "system" | "tool";
+
+// ── 聊天提示音配置 ────────────────────────────────────────────────
+export type ChatSoundKind = "newMessage" | "sendMessage" | "incomingCall" | "outgoingCall" | "hangup";
+
+export type ChatSoundConfig = {
+    enabled?: boolean;
+    sourceType?: "file" | "url";
+    value?: string;
+    /** 新消息音效：打开当前会话时是否静音。 */
+    muteActiveChat?: boolean;
+    /** 新消息音效：同一角色短时间连续发多条时只播一次。 */
+    notifyOncePerBurst?: boolean;
+};
+
+export type ChatSoundsConfig = {
+    newMessage?: ChatSoundConfig;
+    sendMessage?: ChatSoundConfig;
+    incomingCall?: ChatSoundConfig;
+    outgoingCall?: ChatSoundConfig;
+    hangup?: ChatSoundConfig;
+};
 
 export type StateValue = { name: string; value: number };
 export type NativeToolCallRecord = { id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string };
@@ -269,6 +292,8 @@ export type ChatAppSettings = {
     enterToSendEnabled?: boolean; // When true, Enter sends chat input and Shift+Enter inserts a newline
     callVibrationEnabled?: boolean; // 语音/视频来电等待接听时循环振动（默认开；iOS 网页不支持振动则无效果）
     maxToolRounds?: number; // 单条消息的工具循环轮数上限（默认 5；每轮=一次模型请求，轮内调用条数不限）
+    /** 全局聊天提示音配置。私聊会话的 sounds 可逐项覆盖这里。 */
+    globalChatSounds?: ChatSoundsConfig;
     floatingDockEnabled?: boolean; // 悬浮球贴边半隐藏收拢模式（默认关）
 };
 
@@ -283,6 +308,26 @@ export function getMaxToolRounds(): number {
 export function isSessionStreamingEnabled(session: Pick<ChatSession, "streamOnline" | "streamOffline"> | null | undefined, online: boolean): boolean {
     if (!session) return false;
     return online ? session.streamOnline === true : session.streamOffline === true;
+}
+
+/** 解析生效中的提示音：私聊专属字段覆盖全局字段，未设置的字段继续继承。 */
+export function resolveChatSoundConfig(
+    kind: ChatSoundKind,
+    session: Pick<ChatSession, "sounds"> | null | undefined,
+): ChatSoundConfig {
+    const merged: ChatSoundConfig = { ...(loadChatAppSettings().globalChatSounds?.[kind] ?? {}) };
+    const own = session?.sounds?.[kind];
+    if (own) {
+        for (const [key, value] of Object.entries(own)) {
+            if (value !== undefined) (merged as Record<string, unknown>)[key] = value;
+        }
+    }
+    return merged;
+}
+
+/** 提示音、通知横幅等同步路径按会话 id 找当前缓存。 */
+export function findChatSessionById(sessionId: string): ChatSession | null {
+    return loadChatSessions().find(session => session.id === sessionId) ?? null;
 }
 
 export const CHAT_APP_SETTINGS_UPDATED_EVENT = "chat-app-settings-updated";
@@ -560,6 +605,16 @@ let _sessionsCache: ChatSession[] = [];
 let _messagesCache: ChatMessage[] = [];
 let _hydrated = false;
 let _hydratePromise: Promise<void> | null = null;
+let _activeChatSessionId: string | null = null;
+
+/** 当前正在查看的聊天会话，仅供桌面层提示音等非 UI 逻辑判断是否静音。 */
+export function getActiveChatSessionId(): string | null {
+    return _activeChatSessionId;
+}
+
+export function setActiveChatSessionId(sessionId: string | null): void {
+    _activeChatSessionId = sessionId || null;
+}
 
 type NormalizedList<T> = { items: T[]; changed: boolean };
 type NormalizedSessionList = NormalizedList<ChatSession> & { redirects: Map<string, string> };

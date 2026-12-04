@@ -38,6 +38,12 @@ type PerceptionBridgeLike = {
   refreshHealth?: () => void;
   getHealthDiagnostics?: () => string;
   openHealthSettings?: () => boolean;
+  getInstalledApps?: () => string;
+  getNotificationPerceptionCapabilities?: () => string;
+  openNotificationListenerSettings?: () => boolean;
+  configureNotificationPerception?: (json: string) => boolean;
+  getPendingNotificationEvents?: () => string;
+  acknowledgeNotificationEvents?: (idsJson: string) => boolean;
 };
 
 function bridge(): PerceptionBridgeLike | null {
@@ -54,6 +60,66 @@ export function hasPerceptionBridge(): boolean {
 /** 壳是否支持「包名 → 应用名」翻译。 */
 export function supportsAppLabel(): boolean {
   return typeof bridge()?.getAppLabel === "function";
+}
+
+export type InstalledApp = { package: string; label: string };
+export type NotificationPerceptionCapabilities = {
+  supported?: boolean;
+  accessGranted?: boolean;
+  enabled?: boolean;
+};
+
+export function readInstalledApps(): InstalledApp[] {
+  try {
+    const raw = bridge()?.getInstalledApps?.();
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(item => item && typeof item.package === "string" && typeof item.label === "string");
+  } catch { return []; }
+}
+
+export function readNotificationPerceptionCapabilities(): NotificationPerceptionCapabilities {
+  try {
+    const raw = bridge()?.getNotificationPerceptionCapabilities?.();
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed as NotificationPerceptionCapabilities : {};
+  } catch { return {}; }
+}
+
+export function openNotificationListenerSettings(): boolean {
+  try { return bridge()?.openNotificationListenerSettings?.() === true; } catch { return false; }
+}
+
+export function configureNotificationPerception(config: {
+  enabled: boolean;
+  useAiReaction: boolean;
+  whenBackground: boolean;
+  rules: Array<{ package: string; label: string; mode: "existence" | "sender" | "content" }>;
+}): boolean {
+  try { return bridge()?.configureNotificationPerception?.(JSON.stringify(config)) === true; } catch { return false; }
+}
+
+export type NativeNotificationEvent = {
+  id: string;
+  package: string;
+  appLabel: string;
+  mode: "existence" | "sender" | "content";
+  title?: string;
+  text?: string;
+  postedAt?: number;
+};
+
+export function readPendingNotificationEvents(): NativeNotificationEvent[] {
+  try {
+    const raw = bridge()?.getPendingNotificationEvents?.();
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(item => item && typeof item.id === "string" && typeof item.package === "string") as NativeNotificationEvent[];
+  } catch { return []; }
+}
+
+export function acknowledgeNotificationEvents(ids: string[]): boolean {
+  try { return bridge()?.acknowledgeNotificationEvents?.(JSON.stringify(ids)) === true; } catch { return false; }
 }
 
 export type DeviceSnapshot = {

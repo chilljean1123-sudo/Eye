@@ -13,6 +13,7 @@ import {
   readNativeCapabilities,
   readSleep,
   readUsageStats,
+  readNotificationPerceptionCapabilities,
 } from "./bridge";
 import { isPerceptionRunning } from "./engine";
 import { isCapabilityEnabled, loadPerceptionConfig, loadPerceptionState, loadPerceptionStatus } from "./storage";
@@ -104,7 +105,7 @@ export function buildCapabilityRows(): CapabilityRow[] {
   const health = readHealthCapabilities();
 
   const ids: PerceptionCapability[] = [
-    "battery", "network", "foregroundApp", "steps", "location", "sleep", "calendar", "contacts", "usageStats", "returnToPhone", "lifeRhythm",
+    "battery", "network", "foregroundApp", "steps", "location", "sleep", "calendar", "contacts", "usageStats", "notificationAccess", "returnToPhone", "lifeRhythm",
   ];
 
   return ids.map(id => {
@@ -142,6 +143,9 @@ export function buildCapabilityRows(): CapabilityRow[] {
       } else if (health.healthGranted !== true) {
         missingRequirement = "需要授予睡眠读取权限";
       }
+    }
+    if (id === "notificationAccess" && nativeSupported && readNotificationPerceptionCapabilities().accessGranted !== true) {
+      missingRequirement = "需要开启通知使用权（系统设置里手动开）";
     }
     return {
       id,

@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, AlertCircle, BarChart3, Battery, Calendar, Cloud,
-  Footprints, MapPin, Moon, Plus, RefreshCw, ShieldCheck, Smartphone, Sunrise, Trash2, Users, Wifi,
+  Footprints, MapPin, Moon, Plus, RefreshCw, ShieldCheck, Smartphone, Sunrise, Trash2, Users, Wifi, BellRing,
 } from "lucide-react";
 
 import { Toggle } from "@/components/ui/form";
@@ -40,6 +40,11 @@ import {
   requestHealthPermission,
   requestLocationPermission,
   requestStepPermission,
+  configureNotificationPerception,
+  openNotificationListenerSettings,
+  readInstalledApps,
+  readNotificationPerceptionCapabilities,
+  type InstalledApp,
 } from "@/lib/perception/bridge";
 import { describeStatus, filterStatusBySwitches } from "@/lib/perception/describe";
 
@@ -58,6 +63,7 @@ const CAP_ICONS: Record<PerceptionCapability, typeof Battery> = {
   // deviceAction 不出现在能力列表里（没有开关），但 Record 要求每个能力都有条目。
   // 缺了它 TS 会报缺键，运行时若真被渲染出来则会是 undefined 图标直接崩。
   deviceAction: Smartphone,
+  notificationAccess: BellRing,
 };
 
 function fmtTime(iso: string): string {
@@ -74,6 +80,8 @@ export function PerceptionSettings({ onNotice }: { onNotice?: (msg: string) => v
   const [log, setLog] = useState<PerceptionLogEntry[]>(() => loadPerceptionLog());
   const [diag, setDiag] = useState(() => readPerceptionDiagnostics());
   const [tab, setTab] = useState<"cap" | "diag">("cap");
+  const [installedApps, setInstalledApps] = useState<InstalledApp[]>([]);
+  const [selectedNotificationApp, setSelectedNotificationApp] = useState("");
 
   const refresh = useCallback(() => {
     setConfig(loadPerceptionConfig());
@@ -83,12 +91,21 @@ export function PerceptionSettings({ onNotice }: { onNotice?: (msg: string) => v
 
   useEffect(() => {
     refresh();
+    setInstalledApps(readInstalledApps());
     const onChange = () => refresh();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        refresh();
+        setInstalledApps(readInstalledApps());
+      }
+    };
     window.addEventListener("perception-config-changed", onChange);
     window.addEventListener("perception-log-changed", onChange);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("perception-config-changed", onChange);
       window.removeEventListener("perception-log-changed", onChange);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [refresh]);
 
@@ -106,6 +123,12 @@ export function PerceptionSettings({ onNotice }: { onNotice?: (msg: string) => v
     const next = { ...loadPerceptionConfig(), ...patch };
     savePerceptionConfig(next);
     setConfig(next);
+    configureNotificationPerception({
+      enabled: next.enabled && next.capabilities.notificationAccess !== false,
+      useAiReaction: next.notificationUseAiReaction,
+      whenBackground: next.notificationWhenBackground,
+      rules: next.notificationRules,
+    });
     // 采样间隔 / 总开关变化会影响定时器，重建一次
     void restartPerception();
   }, []);
@@ -120,7 +143,16 @@ export function PerceptionSettings({ onNotice }: { onNotice?: (msg: string) => v
 
   const toggleCapability = useCallback((id: PerceptionCapability, on: boolean) => {
     const current = loadPerceptionConfig();
-    update({ capabilities: { ...current.capabilities, [id]: on } });
+    const nextCapabilities = { ...current.capabilities, [id]: on };
+    update({ capabilities: nextCapabilities });
+    if (id === "notificationAccess") {
+      configureNotificationPerception({
+        enabled: current.enabled && on,
+        useAiReaction: current.notificationUseAiReaction,
+        whenBackground: current.notificationWhenBackground,
+        rules: current.notificationRules,
+      });
+    }
     // 开启一个原生还不支持的能力时明确说一句，避免用户开了却发现永远没反应
     if (on) {
       const row = buildCapabilityRows().find(item => item.id === id);
@@ -160,8 +192,32 @@ export function PerceptionSettings({ onNotice }: { onNotice?: (msg: string) => v
             : "请在 Health Connect 里允许「睡眠」读取，允许后睡眠才会生效");
         }
       }
+      if (id === "notificationAccess" && row?.nativeSupported && readNotificationPerceptionCapabilities().accessGranted !== true) {
+        onNotice?.(openNotificationListenerSettings() ? "请在系统设置里开启 Eye 的通知使用权，返回后再刷新状态" : "无法打开通知使用权设置页");
+      }
     }
   }, [update, onNotice]);
+
+  const saveNotificationSettings = useCallback((patch: Partial<PerceptionConfig>) => {
+    const current = loadPerceptionConfig();
+    const next = { ...current, ...patch };
+    savePerceptionConfig(next);
+    setConfig(next);
+    configureNotificationPerception({
+      enabled: next.enabled && next.capabilities.notificationAccess !== false,
+      useAiReaction: next.notificationUseAiReaction,
+      whenBackground: next.notificationWhenBackground,
+      rules: next.notificationRules,
+    });
+    void restartPerception();
+  }, []);
+
+  const addNotificationApp = useCallback(() => {
+    const app = installedApps.find(item => item.package === selectedNotificationApp);
+    if (!app || config.notificationRules.some(rule => rule.package === app.package)) return;
+    saveNotificationSettings({ notificationRules: [...config.notificationRules, { package: app.package, label: app.label, mode: "content" }] });
+    setSelectedNotificationApp("");
+  }, [config, installedApps, saveNotificationSettings, selectedNotificationApp]);
 
   const handleClear = useCallback(() => {
     clearPerceptionLog();
@@ -293,6 +349,55 @@ export function PerceptionSettings({ onNotice }: { onNotice?: (msg: string) => v
                       </div>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* Android 通知感知：原生白名单 + 读取粒度 */}
+              <div>
+                <div className="settings-menu-section-title">通知感知（Android 独占）</div>
+                <div className="menu-group" style={{ marginTop: 10 }}>
+                  <div className="per-field" style={{ alignItems: "center" }}>
+                    <div className="per-field-body">
+                      <div className="per-field-label">用 AI 现实反应</div>
+                      <div className="per-field-hint">通知进入现实桥后，按规则让角色主动开口；通知会严格标记为用户收到的第三方消息，不是角色发言</div>
+                    </div>
+                    <Toggle checked={config.notificationUseAiReaction} onChange={v => saveNotificationSettings({ notificationUseAiReaction: v })} />
+                  </div>
+                  <div className="per-field" style={{ alignItems: "center" }}>
+                    <div className="per-field-body">
+                      <div className="per-field-label">不在前台时继续反应</div>
+                      <div className="per-field-hint">小手机切到其他 App 后仍处理已授权应用的通知；原生会先在本机排队</div>
+                    </div>
+                    <Toggle checked={config.notificationWhenBackground} onChange={v => saveNotificationSettings({ notificationWhenBackground: v })} />
+                  </div>
+                  <div className="per-field" style={{ alignItems: "stretch", flexDirection: "column", gap: 8 }}>
+                    <div className="per-field-body">
+                      <div className="per-field-label">允许被看的 App（{config.notificationRules.length}）</div>
+                      <div className="per-field-hint">只有下面列出的 App 会被读取；默认不读取任何通知。开启前请在系统设置单独授予 Eye「通知使用权」。</div>
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <select className="per-field-input" style={{ flex: 1, minWidth: 0 }} value={selectedNotificationApp} onChange={event => setSelectedNotificationApp(event.target.value)}>
+                        <option value="">选择手机 App</option>
+                        {installedApps.filter(app => !config.notificationRules.some(rule => rule.package === app.package)).map(app => <option key={app.package} value={app.package}>{app.label}</option>)}
+                      </select>
+                      <button type="button" className="ui-btn ui-btn-outline" onClick={addNotificationApp} disabled={!selectedNotificationApp}><Plus size={14} /> 添加</button>
+                    </div>
+                    {config.notificationRules.map(rule => (
+                      <div key={rule.package} style={{ border: "1px solid color-mix(in srgb, var(--c-card-border) 45%, transparent)", borderRadius: 10, padding: 10 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <div className="per-field-body" style={{ flex: 1, minWidth: 0 }}><div className="per-field-label">{rule.label}</div><div className="per-field-hint">{rule.package}</div></div>
+                          <button type="button" className="ui-btn ui-btn-soft-danger" onClick={() => saveNotificationSettings({ notificationRules: config.notificationRules.filter(item => item.package !== rule.package) })}><Trash2 size={14} /> 移除</button>
+                        </div>
+                        <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+                          {(["existence", "sender", "content"] as const).map(mode => <button key={mode} type="button" className={`ui-btn ${rule.mode === mode ? "ui-btn-soft-action" : "ui-btn-outline"}`} onClick={() => saveNotificationSettings({ notificationRules: config.notificationRules.map(item => item.package === rule.package ? { ...item, mode } : item) })}>{mode === "existence" ? "只知道有通知" : mode === "sender" ? "看得到是谁" : "看得到内容"}</button>)}
+                        </div>
+                      </div>
+                    ))}
+                    <button type="button" className="ui-btn ui-btn-outline" onClick={() => openNotificationListenerSettings()}><BellRing size={14} /> {readNotificationPerceptionCapabilities().accessGranted ? "通知使用权已开启" : "去开启通知使用权"}</button>
+                  </div>
+                </div>
+                <div className="per-note" style={{ padding: "0 var(--ui-padding, 16px)" }}>
+                  通知只保留本机最近 30 条缓冲；“看得到内容”会把正文交给你配置的 AI 接口，请不要为银行、验证码、私密聊天等 App 开启正文读取。
                 </div>
               </div>
 

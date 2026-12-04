@@ -37,6 +37,9 @@ import {
   supportsUsageStats,
   supportsBackgroundDwellTracking,
   configureBackgroundPerception,
+  readPendingNotificationEvents,
+  acknowledgeNotificationEvents,
+  type NativeNotificationEvent,
 } from "./bridge";
 import type { AppUsageEntry } from "./types";
 import { syncPerceptionToCloud } from "./cloud-sync";
@@ -146,6 +149,44 @@ async function emitSignal(
       record("投递失败", err instanceof Error ? err.message : String(err));
     });
   return true;
+}
+
+const handledNativeNotificationIds = new Set<string>();
+
+/** 将安卓通知变成现实桥事件。内容前缀故意写死，防止模型把第三方通知误当成角色发言。 */
+async function handleNativeNotification(event: NativeNotificationEvent): Promise<void> {
+  if (!event.id || handledNativeNotificationIds.has(event.id)) return;
+  const config = loadPerceptionConfig();
+  const acknowledge = () => acknowledgeNotificationEvents([event.id]);
+  if (!config.enabled || !isCapabilityEnabled(config, "notificationAccess") || !config.notificationUseAiReaction) {
+    handledNativeNotificationIds.add(event.id);
+    acknowledge();
+    return;
+  }
+  if (typeof document !== "undefined" && document.visibilityState !== "visible" && !config.notificationWhenBackground) return;
+  handledNativeNotificationIds.add(event.id);
+  const app = event.appLabel || event.package || "其他 App";
+  const title = event.title?.trim();
+  const text = event.text?.trim();
+  const detail = event.mode === "existence"
+    ? `${app} 有一条新通知。`
+    : event.mode === "sender"
+      ? `${app} 的通知标题/发送者是「${title || "未显示"}」。`
+      : `${app} 的通知标题/发送者是「${title || "未显示"}」，通知内容是：「${text || "未显示正文"}」。`;
+  const payload = [
+    "【手机通知感知】这是用户收到的其他 App 通知，属于用户一侧的现实信息。",
+    "严格规定：下面的通知不是角色发出的消息，不是角色的台词，也不是角色主动发送的内容；不要把它当作角色自己的发言。",
+    detail,
+  ].join("\n");
+  await emitSignal({ capability: "notificationAccess", type: "收到其他 App 通知", payload }, loadPerceptionState());
+  acknowledge();
+}
+
+function drainNativeNotificationEvents(): void {
+  const config = loadPerceptionConfig();
+  if (!config.enabled || !isCapabilityEnabled(config, "notificationAccess")) return;
+  const events = readPendingNotificationEvents();
+  for (const event of events) void handleNativeNotification(event);
 }
 
 // ── 采样 ──
@@ -846,6 +887,17 @@ export async function startPerception(): Promise<void> {
   ensureShellOverlayListener();
   unsubscribeForeground = subscribeShellOverlayEvents((event: ShellOverlayEvent) => {
     if (event.action === "foregroundApp" && event.package) onForegroundApp(event.package);
+    if (event.action === "notificationPerception" && event.notificationId) {
+      void handleNativeNotification({
+        id: event.notificationId,
+        package: event.notificationPackage || "",
+        appLabel: event.notificationAppLabel || "",
+        mode: event.notificationMode === "sender" || event.notificationMode === "content" ? event.notificationMode : "existence",
+        title: event.notificationTitle,
+        text: event.notificationText,
+        postedAt: event.notificationPostedAt,
+      });
+    }
   });
 
   // 前后台切换 → 「回到手机」信号。与页面可见性绑定而非 focus 事件：
@@ -859,6 +911,7 @@ export async function startPerception(): Promise<void> {
 
   const tick = () => { void sampleOnce(); };
   tick();
+  drainNativeNotificationEvents();
   timer = window.setInterval(() => {
     const config = loadPerceptionConfig();
     if (!config.enabled) return;
@@ -871,6 +924,7 @@ function onVisibilityChange(): void {
     markAwayFromPhone();
   } else {
     void markReturnedToPhone();
+    drainNativeNotificationEvents();
   }
 }
 

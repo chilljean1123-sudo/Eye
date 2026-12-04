@@ -165,6 +165,25 @@ class PerceptionBridge(private val context: Context) {
         ""
     }
 
+    /** 可供「通知感知」白名单选择的已安装应用列表，只返回包名和显示名。 */
+    fun installedAppsJson(): String = try {
+        val pm = context.packageManager
+        val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+            .asSequence()
+            .filter { it.packageName != context.packageName && it.enabled }
+            .map { app ->
+                JSONObject()
+                    .put("package", app.packageName)
+                    .put("label", runCatching { pm.getApplicationLabel(app).toString() }.getOrDefault(app.packageName))
+            }
+            .sortedBy { it.optString("label").lowercase() }
+            .take(300)
+            .toList()
+        JSONArray(apps).toString()
+    } catch (_: Throwable) {
+        "[]"
+    }
+
     /**
      * 当天步数的估算值。取不到返回 -1（网页侧直接省略这一项，不会报「0 步」）。
      *
@@ -346,5 +365,6 @@ class PerceptionBridge(private val context: Context) {
         // 睡眠接的是 Health Connect（见 HealthBridge）：能力上是支持的，
         // 「装没装 / 授没授权」另由健康桥回答——不在这里报，免得两处状态打架。
         .put("sleep", true)
+        .put("notificationAccess", true)
         .toString()
 }

@@ -14,14 +14,6 @@ export default defineConfig({
     env: {
       ASSETS: bindings.assets(),
       NEXT_PUBLIC_SELF_HOSTED_MODE: bindings.text("true"),
-      // These must be Worker runtime bindings as well as build variables.
-      // The server routes read process.env at request time, so build-only
-      // variables are not enough for Supabase-backed auth and push delivery.
-      SUPABASE_URL: bindings.text("https://wfmkzyhroqdwjslpapld.supabase.co"),
-      NEXT_PUBLIC_SUPABASE_URL: bindings.text("https://wfmkzyhroqdwjslpapld.supabase.co"),
-      SUPABASE_ANON_KEY: bindings.secret(),
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: bindings.secret(),
-      SUPABASE_SERVICE_ROLE_KEY: bindings.secret(),
     },
   }),
 });

@@ -291,9 +291,9 @@
             android:exported="false"
             android:foregroundServiceType="specialUse" />
 
-        <!-- 媒体控制：持有「通知使用权」后才有资格读活跃媒体会话、直接控制播放。
-             它**不读任何通知内容**（onNotificationPosted 刻意不重写），存在的唯一
-             目的是让 MediaSessionManager 认这个调用方。 -->
+        <!-- 媒体控制与 Android 通知感知共用通知使用权服务。
+             默认不读取任何通知，只有网页端明确配置 App 白名单和读取粒度后，
+             才会在本机队列中保留对应的通知事件。 -->
         <service
             android:name=".MediaControlListenerService"
             android:exported="false"

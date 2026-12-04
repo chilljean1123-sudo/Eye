@@ -12,3 +12,12 @@ export async function saveChatImageToIndexedDB(blob: Blob): Promise<string> {
 export async function getChatImageFromIndexedDB(id: string): Promise<string | null> {
     return getThemeAssetDataUrl(id);
 }
+
+/** 聊天提示音复用主题资产库保存，音频不会写进 localStorage。 */
+export async function saveChatAudioToIndexedDB(blob: Blob): Promise<string> {
+    return saveThemeAssetFromBlob(blob, "chat_sound" as ThemeAssetType);
+}
+
+export async function getChatAudioFromIndexedDB(id: string): Promise<string | null> {
+    return getThemeAssetDataUrl(id);
+}

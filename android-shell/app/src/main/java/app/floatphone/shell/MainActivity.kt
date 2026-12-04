@@ -1961,6 +1961,47 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
         @JavascriptInterface
         fun getAppLabel(packageName: String): String = perception.appLabel(packageName)
 
+        /** 通知感知可选的已安装应用：只回传包名与显示名，不读取应用内容。 */
+        @JavascriptInterface
+        fun getInstalledApps(): String {
+            if (!isTrustedShellPage()) return "[]"
+            return perception.installedAppsJson()
+        }
+
+        /** 通知使用权状态与感知开关状态。 */
+        @JavascriptInterface
+        fun getNotificationPerceptionCapabilities(): String = MediaControlListenerService.capabilitiesJson(this@MainActivity)
+
+        /** 跳到系统通知使用权设置页。 */
+        @JavascriptInterface
+        fun openNotificationListenerSettings(): Boolean {
+            if (!isTrustedShellPage()) return false
+            return runCatching {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }.getOrDefault(false)
+        }
+
+        /** 将网页的通知白名单与读取模式同步到原生监听服务。 */
+        @JavascriptInterface
+        fun configureNotificationPerception(json: String): Boolean {
+            if (!isTrustedShellPage()) return false
+            return MediaControlListenerService.configure(this@MainActivity, json)
+        }
+
+        /** 读取后台积压的通知事件；网页处理后用 acknowledgeNotificationEvents 确认。 */
+        @JavascriptInterface
+        fun getPendingNotificationEvents(): String {
+            if (!isTrustedShellPage()) return "[]"
+            return MediaControlListenerService.pending(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun acknowledgeNotificationEvents(idsJson: String): Boolean {
+            if (!isTrustedShellPage()) return false
+            return MediaControlListenerService.acknowledge(this@MainActivity, idsJson)
+        }
+
         /** 本机支持哪些感知能力，给「感知 → 诊断」面板用。 */
         @JavascriptInterface
         fun getPerceptionCapabilities(): String = perception.capabilitiesJson()

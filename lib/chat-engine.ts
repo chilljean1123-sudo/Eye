@@ -72,6 +72,7 @@ import { loadAllTracks } from "./music-storage";
 import { getActiveAppTags } from "./content-tag-utils";
 import { isNeteaseConfigured, getUserPlaylists, getPlaylistTracks, checkLoginStatus, loadMusicApiConfig } from "./music-service";
 import { buildCalendarScheduleMarker, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
+import { buildDailyAgendaPrompt, ensureDailyAgenda } from "./daily-agenda";
 import { getWeekStartIso } from "./calendar-utils";
 import { buildCharacterTimeContext } from "./character-time";
 import { getPromptTimestampOptionsForTimeContext } from "./prompt-time";
@@ -1917,6 +1918,7 @@ export async function buildChatPromptMessages(
     const coreMemories = coreResults ? formatCoreMemories(coreResults) : "";
     const scheduleSummary = buildCalendarScheduleMarker("character", character.id, getWeekStartIso(now));
     const currentSchedule = getCurrentCalendarScheduleForPrompt("character", character.id, now);
+    await ensureDailyAgenda(character.id);
     const musicOnlineHint = isNeteaseConfigured() ? "- 你可以推荐任何歌曲，系统会在线搜索并播放。不局限于用户本地音乐库。\n" : "\n";
     const pluginPrompt = await runChatPluginTransform("prompt.system", {
         sessionId: session.id,
@@ -1995,6 +1997,8 @@ export async function buildChatPromptMessages(
         });
     }
     appendEmptyGenerateGuardMessage(llmMessages, config, historyForPrompt);
+    const dailyAgenda = buildDailyAgendaPrompt(character.id);
+    if (dailyAgenda) llmMessages.push({ role: "system", content: dailyAgenda });
 
     // 感知状态只作为本轮系统背景注入，不写入聊天历史；普通浏览器没有原生桥时自动为空。
     const perceptionInjection = maybeBuildStatusInjection();

@@ -1,6 +1,7 @@
 export type WidgetType =
   | "music"
   | "calendar"
+  | "dailyAgenda"
   | "clock"
   | "photo"
   | "loveNote"
@@ -99,6 +100,7 @@ export const WIDGET_CATALOG: WidgetCatalogEntry[] = [
   { type: "interviewMagazine", name: "在场摘录", desc: "照片 + 本期访谈摘录翻页卡", size: "2x4" },
   // 2×2
   { type: "calendar", name: "\u65E5\u5386", desc: "\u6708\u89C6\u56FE + \u9AD8\u4EAE\u4ECA\u5929", size: "2x2" },
+  { type: "dailyAgenda", name: "今日日程", desc: "角色当前正在做的事", size: "1x2" },
   { type: "clock", name: "\u65F6\u949F + \u65E5\u671F", desc: "\u5927\u53F7\u65F6\u95F4 + \u65E5\u671F\u661F\u671F", size: "2x2" },
   { type: "photo", name: "\u7167\u7247\u76F8\u6846", desc: "\u653E\u4E00\u5F20\u7167\u7247\uFF0C\u70B9\u51FB\u66FF\u6362", size: "2x2" },
   { type: "loveNote", name: "\u60C5\u8BDD\u4FBF\u7B7E", desc: "\u968F\u673A\u751C\u871C\u60C5\u8BDD", size: "2x2" },

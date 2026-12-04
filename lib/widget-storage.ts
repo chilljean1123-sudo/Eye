@@ -25,6 +25,7 @@ const DEFAULT_WIDGETS: WidgetInstance[] = [
   // 第三页：天气卡 + 日历（日历占左半边，右半边是四个图标）
   { id: "default_widget_weather", type: "freestyleFrame68", size: "2x4", page: 3, row: 2, col: 1 },
   { id: "default_widget_calendar", type: "calendar", size: "2x2", page: 3, row: 4, col: 1 },
+  { id: "default_widget_daily_agenda", type: "dailyAgenda", size: "1x2", page: 3, row: 6, col: 1 },
 ];
 
 export function createDefaultWidgets(): WidgetInstance[] {
@@ -37,9 +38,24 @@ export function loadWidgets(): WidgetInstance[] {
     if (!raw) return createDefaultWidgets();
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isValidWidget).map((widget) => (
+    const widgets = parsed.filter(isValidWidget).map((widget) => (
       widget.type === "fortune" ? { ...widget, type: "interviewMagazine" } : widget
     ));
+    // 已安装用户保留自己的桌面；原默认第三页空位可补上日程组件。
+    const defaultCalendar = widgets.some(widget => widget.id === "default_widget_calendar" && widget.page === 3);
+    const daily = widgets.some(widget => widget.type === "dailyAgenda");
+    const free = !widgets.some(widget => widget.page === 3 && widget.row <= 6
+      && widget.row + WIDGET_SIZE_CELLS[widget.size][0] > 6
+      && widget.col <= 2 && widget.col + WIDGET_SIZE_CELLS[widget.size][1] > 1);
+    const layout = kvGet("ai_phone_icon_layout_v2");
+    const occupiedByIcon = (() => {
+      try {
+        const page3 = layout ? (JSON.parse(layout) as { page3?: IconPosition[] }).page3 : [];
+        return page3?.some(icon => icon.row === 6 && icon.col <= 2) ?? false;
+      } catch { return true; }
+    })();
+    if (defaultCalendar && !daily && free && !occupiedByIcon) widgets.push({ ...DEFAULT_WIDGETS[DEFAULT_WIDGETS.length - 1] });
+    return widgets;
   } catch {
     return [];
   }

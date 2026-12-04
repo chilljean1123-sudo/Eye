@@ -11,6 +11,8 @@ import { getMascotState, activateMascot, subscribeMascot } from "@/lib/mascot-st
 import { getMascotSettingsSnapshot, resolveMascotImageRef, subscribeMascotSettings } from "@/lib/mascot-settings";
 import { loadDIYTemplates } from "@/lib/widget-storage";
 import { DIYWidgetRenderer } from "@/components/widgets/diy-widget-renderer";
+import { DAILY_AGENDA_UPDATED_EVENT, getAgendaTime, loadDailyAgenda, loadDailyAgendaConfig } from "@/lib/daily-agenda";
+import { loadCharacters } from "@/lib/character-storage";
 
 const DEFAULT_WHITE_IMAGE =
   'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="transparent"/></svg>';
@@ -92,6 +94,8 @@ function WidgetContent({
       return <MusicWidget config={config} widgetId={widgetId} onConfigChange={onConfigChange} />;
     case "calendar":
       return <CalendarWidget />;
+    case "dailyAgenda":
+      return <DailyAgendaWidget preview={preview} />;
     case "clock":
       return <ClockWidget />;
     case "photo":
@@ -1086,6 +1090,30 @@ function MusicWidget({
 /* ══════════════════════════════════════════
    3. Calendar — 日历 (2x2)
    ══════════════════════════════════════════ */
+function DailyAgendaWidget({ preview }: { preview?: boolean }) {
+  const [, setRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => setRevision(value => value + 1);
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener(DAILY_AGENDA_UPDATED_EVENT, refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener(DAILY_AGENDA_UPDATED_EVENT, refresh); };
+  }, []);
+  const characterId = loadDailyAgendaConfig().characterId || loadCharacters()[0]?.id || "";
+  const name = loadCharacters().find(c => c.id === characterId)?.name || "角色";
+  const clock = characterId ? getAgendaTime(characterId) : null;
+  const plan = characterId ? loadDailyAgenda(characterId) : null;
+  return (
+    <div className="wg-daily-agenda" role={preview ? undefined : "button"} tabIndex={preview ? undefined : 0}
+      onClick={preview ? undefined : () => window.dispatchEvent(new CustomEvent("open-app", { detail: { appId: "daily_agenda" } }))}
+      onKeyDown={preview ? undefined : e => { if (e.key === "Enter") window.dispatchEvent(new CustomEvent("open-app", { detail: { appId: "daily_agenda" } })); }}>
+      <div className="wg-daily-agenda-top"><span>今日日程</span><span>{clock?.date.slice(5).replace("-", "/") || ""}</span></div>
+      <div className="wg-daily-agenda-title">{name} · {clock?.slot == null || clock.slot < 0 ? "现在" : ["早上", "中午", "晚上"][Math.floor(clock.slot / 3)]}</div>
+      <div className="wg-daily-agenda-now">{plan && clock && clock.slot >= 0 ? plan.activities[clock.slot] : "打开日程，规划今天"}</div>
+      <div className="wg-daily-agenda-time">{clock?.time || ""}</div>
+    </div>
+  );
+}
+
 function CalendarWidget() {
   const now = new Date();
   const year = now.getFullYear();

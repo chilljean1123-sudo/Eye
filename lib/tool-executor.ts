@@ -23,7 +23,7 @@ import {
 } from "./tool-storage";
 import { executeCustomAppToolCall } from "./custom-app-tool-runtime";
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
-import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
+import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
 import { checkQueryCooldown, describeStatusByFocus, filterStatusBySwitches, hasPerceptionBridge, loadPerceptionConfig, loadPerceptionStatus, markQueryPerformed } from "./perception";
 import { notifyDeviceAction, runDeviceAction } from "./device-action";
 import { formatEventTime, hasCalendarBridge, hasCalendarReadPermission, hasCalendarWritePermission, insertSystemCalendarEvent, loadSystemCalendarConfig, readSystemCalendarEvents } from "./system-calendar";
@@ -76,6 +76,7 @@ import {
 } from "./local-data-fs";
 import { makeTimedWakeId, saveTimedWakeSchedule } from "./timed-wake-storage";
 import { resolveUserIdentity } from "./settings-storage";
+import { canGenerateAvatar, generateWidgetAvatar, injectWidgetCss, loadWidgetConfig, loadWidgetData, loadWidgetProfileData, loadWidgetProfiles, pushWidgetProfileHtml, renderWidgetHtml, saveWidgetData, saveWidgetProfileData, syncWidgetToNative, type WidgetData } from "./widget";
 import { attachAbortSignal, isAbortError, throwIfAborted } from "./abort-utils";
 import {
     deleteShortcutCommandMediaUrl,
@@ -798,6 +799,7 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (call.name === "操作手机设备") return executeDeviceActionTool(call, context);
     if (call.name === "查看系统日程") return executeSystemCalendarReadTool(call);
     if (call.name === "写入系统日历") return executeSystemCalendarWriteTool(call);
+    if (call.name === "在桌面留句话") return executePhoneWidgetTool(call, context);
     if (isRealityBridgeToolName(call.name)) return executeRealityBridgeTool(call, context);
     if (call.name === "稍后主动联系" || call.name === "设置定时醒来") return executeTimedWakeTool(call, context);
 
@@ -816,6 +818,121 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     }
 
     return executeMemoryWriteTool(call.args, capability, context);
+}
+
+async function executePhoneWidgetTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    const capability = getInternalCapability(PHONE_WIDGET_CAPABILITY_ID);
+    if (!capability || !capability.enabled || capability.mode === "off") {
+        return {
+            name: call.name,
+            success: false,
+            error: "「在桌面留句话」能力未启用（工具箱 → 内置能力）",
+            continueConversation: false,
+            persistToHistory: false,
+            userNotice: "桌面留话能力未启用",
+        };
+    }
+    if (!context?.characterId) {
+        return { name: call.name, success: false, error: "这个动作需要在角色会话里使用" };
+    }
+    const config = loadWidgetConfig();
+    if (!config.enabled) {
+        return {
+            name: call.name,
+            success: false,
+            error: "TA 还没有开启桌面小组件（设置 → 桌面小组件）",
+        };
+    }
+
+    // 参数健壮化：模型偶尔会把 text 包进代码围栏/引号，或用 content/message 传参——
+    // 都接住并清理，不要一遇到就「需要 text 参数」报错。
+    const rawText = String(call.args?.text ?? call.args?.content ?? call.args?.message ?? "");
+    const text = rawText
+        .replace(/^```(?:json|text|markdown)?\s*/i, "")
+        .replace(/```\s*$/i, "")
+        .trim()
+        .replace(/^["「『“]|["」』”]$/g, "")
+        .slice(0, 300);
+    if (!text) return { name: call.name, success: false, error: "需要 text 参数：要留在桌面上的那句话（60 字内效果最好）" };
+    const status = String(call.args?.status ?? "").replace(/^["「『“]|["」』”]$/g, "").trim().slice(0, 30);
+    // 可选：指定写入哪个桌面实例（设置 → 桌面小组件里创建的独立配置）。
+    // 不传时写默认实例——多实例用户可以让不同小组件显示不同角色/不同内容。
+    const profileId = String(call.args?.profileId ?? call.args?.instance ?? "").trim();
+    const selectedProfile = profileId ? loadWidgetProfiles().find(item => item.id === profileId) : null;
+    if (profileId && !selectedProfile) {
+        return { name: call.name, success: false, error: `没有找到桌面实例 ${profileId}` };
+    }
+    if (selectedProfile && selectedProfile.characterId !== context.characterId) {
+        return { name: call.name, success: false, error: "这个桌面实例绑定了另一位角色" };
+    }
+    if (!profileId && config.characterId && config.characterId !== context.characterId) {
+        return { name: call.name, success: false, error: "默认桌面小组件绑定了另一位角色，请先在设置里选择当前角色" };
+    }
+
+    const character = loadCharacters().find(item => item.id === context.characterId);
+    const userName = resolveUserIdentity(context.characterId, context.appId)?.name || "用户";
+
+    // 配了生图且用户开了开关时，顺带换一张配当前状态的头像。
+    // 失败/没配都静默沿用旧头像——不能因为头像让「留话」整体失败。
+    const previousData = profileId ? loadWidgetProfileData(profileId) ?? loadWidgetData(context.characterId) : loadWidgetData(context.characterId);
+    let avatar = previousData?.avatar ?? "";
+    if (config.useGeneratedAvatar && canGenerateAvatar() && character) {
+        const generated = await generateWidgetAvatar(character, status, text, context.signal);
+        if (generated) avatar = generated;
+    }
+
+    const widgetData: WidgetData = {
+        characterId: context.characterId,
+        text,
+        status,
+        avatar,
+        updatedAt: new Date().toISOString(),
+        source: "tool",
+    };
+
+    try {
+        if (profileId) {
+            const profile = selectedProfile!;
+            saveWidgetProfileData(profileId, widgetData);
+            const html = injectWidgetCss(
+                renderWidgetHtml(profile.template, loadWidgetProfileData(profileId)!, character?.name ?? "角色", userName),
+                profile.customCss,
+            );
+            const pushed = pushWidgetProfileHtml(profileId, html, { widthDp: profile.widthDp, heightDp: profile.heightDp, scale: profile.scale });
+            if (!pushed) console.warn("[Widget] 推送独立实例失败（可能是旧壳），内容已保存");
+            return {
+                name: call.name,
+                success: true,
+                data: pushed
+                    ? "已在桌面实例「" + profile.name + "」留下：「" + text + "」" + (status ? "（状态：" + status + "）" : "")
+                    : "内容已保存到桌面实例「" + profile.name + "」，但原生桌面未确认刷新；请检查小组件壳版本或重新打开设置页同步。",
+                userNotice: pushed ? "已在桌面实例上留了句话" : "留言已保存，但桌面尚未确认刷新",
+            };
+        }
+
+        saveWidgetData(widgetData);
+
+        // 立刻推给桌面。没装壳/老壳时这一步失败也无所谓——
+        // 内容已经存下了，用户下次打开设置页会看到，装壳后自然同步过去。
+        let pushed = false;
+        try {
+            const html = renderWidgetHtml(config.useCustomTemplate ? config.customTemplate : "", loadWidgetData()!, character?.name ?? "角色", userName);
+            pushed = syncWidgetToNative(html);
+        } catch (err) {
+            console.warn("[Widget] 推送原生失败", err);
+        }
+
+        return {
+            name: call.name,
+            success: true,
+            data: pushed
+                ? "已在 TA 的桌面上留下：「" + text + "」" + (status ? "（状态：" + status + "）" : "")
+                : "内容已保存，但原生桌面未确认刷新；请检查小组件是否已添加、安卓壳版本是否支持，并重新打开设置页同步。",
+            userNotice: pushed ? "已在桌面上留了句话" : "留言已保存，但桌面尚未确认刷新",
+        };
+    } catch (err) {
+        return { name: call.name, success: false, error: err instanceof Error ? err.message : "桌面留话失败" };
+    }
 }
 
 async function executePerceptionReadTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {

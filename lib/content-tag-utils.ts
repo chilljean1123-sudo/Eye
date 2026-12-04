@@ -6,6 +6,8 @@ import {
 } from "./checkphone-config";
 
 const EXTRA_TAG_LABELS: Record<string, string> = {
+    phone_widget: "桌面小组件",
+    status: "状态",
     adventure: "冒险",
     add_friend: "加好友",
     dwelling: "栖所",
@@ -198,6 +200,15 @@ export const CONTENT_SCOPE_TAG_GROUPS: TagGroupProfile[] = [
             profile("cocreate", "write", "正文创作", ["cocreate", "write"]),
             profile("cocreate", "discuss", "讨论", ["cocreate", "discuss"]),
             profile("cocreate", "action", "可执行动作", ["cocreate", "action"]),
+        ],
+    },
+    {
+        id: "phone_widget",
+        label: "桌面小组件",
+        tags: ["phone_widget"],
+        minors: [
+            commonMinor("phone_widget", ["phone_widget"]),
+            profile("phone_widget", "status", "桌面状态", ["phone_widget", "status"]),
         ],
     },
 ];

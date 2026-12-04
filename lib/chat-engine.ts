@@ -1830,13 +1830,16 @@ export async function buildChatPromptMessages(
     const resolvedAppId = options?.appId ?? "chat";
     const bindings = loadBindingConfig();
     const activeSlot = resolveBinding(bindings, character.id, resolvedAppId);
+    // 桌面留话没有单独绑定时沿用该角色聊天 API，首次创建也能直接生成。
+    const apiConfigId = activeSlot.apiConfigId
+        || (resolvedAppId === "phone_widget" ? resolveBinding(bindings, character.id, "chat").apiConfigId : undefined);
 
-    if (!activeSlot.apiConfigId) {
+    if (!apiConfigId) {
         throw new ChatEngineError(`No API Configuration bound for ${character.name}. Please go to Settings -> Chat to assign one.`);
     }
 
     const apiConfigs = loadApiConfigs();
-    const config = apiConfigs.find(c => c.id === activeSlot.apiConfigId);
+    const config = apiConfigs.find(c => c.id === apiConfigId);
     if (!config) throw new ChatEngineError(`API Configuration not found for ${character.name}.`);
 
     const presets = loadPresets();

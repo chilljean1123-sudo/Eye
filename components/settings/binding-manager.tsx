@@ -30,6 +30,7 @@ import type { InstalledCustomApp } from "@/lib/custom-app-types";
 const APP_ICON_MAP: Partial<Record<ContentAppId, IconId>> = {
     adventure: "mapmode",
     vn: "vnmode",
+    phone_widget: "daily_agenda",
 };
 const appIconId = (appId: ContentAppId): IconId => APP_ICON_MAP[appId] ?? appId as IconId;
 import type {

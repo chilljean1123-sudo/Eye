@@ -14,10 +14,11 @@ import { DAILY_AGENDA_UPDATED_EVENT } from "@/lib/daily-agenda";
 //
 // 挂载方式与 DeviceActionSettings 一致：直接渲染内容，不套 PageShell、不收 onBack。
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Toggle } from "@/components/ui/form";
 import { loadCharacters } from "@/lib/character-storage";
+import { resolveUserIdentity } from "@/lib/settings-storage";
 import {
   DEFAULT_WIDGET_TEMPLATE,
   WIDGET_LIMITS,
@@ -31,18 +32,21 @@ import {
   pushWidgetProfileHtml,
   requestPinWidgetProfile,
   saveWidgetProfile,
-  syncWidgetProfilesToNative,
   type WidgetProfile,
   hasWidgetBridge,
   isWidgetPlaced,
   loadWidgetConfig,
   loadWidgetData,
+  loadWidgetProfileData,
+  generateFreshWidgetData,
+  rememberWidgetLine,
   pushWidgetHtml,
   readWidgetDiagnostics,
   renderWidgetHtml,
   requestPinWidget,
   saveWidgetConfig,
   saveWidgetData,
+  saveWidgetProfileData,
   type WidgetConfig,
 } from "@/lib/widget";
 import {
@@ -56,9 +60,7 @@ import {
   focusWidgetUpdate as shellFocusWidgetUpdate,
 } from "@/lib/device-action/bridge";
 
-/** 预览用的示例数据：用户还没让角色留话时，先让模板有东西可显示。 */
-const SAMPLE_TEXT = "今天路过那家店，想起你说想吃他家的小笼包";
-const SAMPLE_STATUS = "在想你";
+const EMPTY_PREVIEW_TEXT = "还没有留下话";
 
 function clampInt(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(value)));
@@ -72,6 +74,21 @@ function hexWithAlpha(hex: string, alphaPct: number): string {
   const b = parseInt(h.slice(4, 6), 16) || 0;
   const a = Math.max(0, Math.min(100, Math.round(alphaPct))) / 100;
   return `rgba(${r},${g},${b},${a.toFixed(2)})`;
+}
+
+/** 原生桥先受理 HTML，PNG 会异步生成；等新图落盘后再打开系统添加窗口。 */
+async function waitForNewWidgetImage(previousPngAt: number, startedAt: number): Promise<void> {
+  if (!readWidgetDiagnostics()) return; // 旧壳没有诊断接口，仍可使用已提交的 HTML。
+  const deadline = Date.now() + 12_000;
+  while (Date.now() < deadline) {
+    const state = readWidgetDiagnostics();
+    if (state && state.renderAt >= startedAt && !state.rendering) {
+      if (!state.renderOk) throw new Error(state.renderError || "安卓桌面组件渲染失败");
+      if (state.pngExists && state.pngAt > previousPngAt) return;
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, 250));
+  }
+  throw new Error("新留言已生成，但桌面图片尚未渲染完成；请稍后重试添加组件");
 }
 
 export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void }) {
@@ -90,6 +107,8 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
   const [profileDraft, setProfileDraft] = useState<WidgetProfile | null>(null);
   /** 专注倒计时小组件的样式（独立卡，随改随预览，保存才推送壳侧） */
   const [focusStyle, setFocusStyle] = useState<FocusWidgetStyle>(() => loadFocusWidgetStyle());
+  const [generating, setGenerating] = useState(false);
+  const creatingRef = useRef(false);
 
   const characters = useMemo(() => loadCharacters().map(c => ({ id: c.id, name: c.name, avatar: c.avatar ?? "" })), []);
 
@@ -133,7 +152,7 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
    */
   const previewHtml = useMemo(() => {
     void dataVersion; // 依赖它：数据变了要重算
-    const real = loadWidgetData();
+    const real = generating ? null : loadWidgetData(config.characterId);
     // 头像优先级：已有头像 > 角色卡头像。
     // 没开「生成状态头像」、也从没生成过时，以前一律空着 → 预览只剩首字，
     // 跟角色卡里设的头像对不上（用户实报「头像不同步」）。
@@ -141,14 +160,14 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
       ? { ...real, avatar: real.avatar || activeCharacterAvatar }
       : {
         characterId: config.characterId,
-        text: SAMPLE_TEXT,
-        status: SAMPLE_STATUS,
+        text: generating ? "正在请角色写一句话…" : EMPTY_PREVIEW_TEXT,
+        status: "",
         avatar: activeCharacterAvatar,
         updatedAt: new Date().toISOString(),
         source: "manual" as const,
       };
     return renderWidgetHtml(templateDraft, data, activeCharacterName, "你");
-  }, [templateDraft, config.characterId, activeCharacterName, activeCharacterAvatar, dataVersion]);
+  }, [templateDraft, config.characterId, activeCharacterName, activeCharacterAvatar, dataVersion, generating]);
 
   const update = useCallback((patch: Partial<WidgetConfig>) => {
     setConfig(prev => {
@@ -175,37 +194,59 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
       onNotice?.("当前 App 版本不支持桌面小组件，需要更新安卓壳");
       return;
     }
+    if (!loadWidgetData(config.characterId)) {
+      onNotice?.("还没有角色留言，请先让角色写一句");
+      return;
+    }
     const ok = pushWidgetHtml(previewHtml, {
       widthDp: config.widthDp,
       heightDp: config.heightDp,
       scale: config.scale,
     });
     onNotice?.(ok ? "已推送到桌面" : "推送失败，请检查壳版本");
-  }, [previewHtml, config.widthDp, config.heightDp, config.scale, onNotice]);
+  }, [previewHtml, config.characterId, config.widthDp, config.heightDp, config.scale, onNotice]);
 
-  const placeWidget = useCallback(() => {
-    if (!hasWidgetBridge()) {
-      onNotice?.("当前 App 版本不支持桌面小组件，需要更新安卓壳");
-      return;
+  /** 先获得当前角色的新留言并交给安卓壳，成功后才请求创建系统组件。 */
+  const writeFreshDefault = useCallback(async (pin: boolean) => {
+    if (creatingRef.current) return;
+    if (!config.characterId) { onNotice?.("请先选择角色"); return; }
+    if (!hasWidgetBridge()) { onNotice?.("当前 App 版本不支持桌面小组件，需要更新安卓壳"); return; }
+    creatingRef.current = true;
+    setGenerating(true);
+    onNotice?.("正在请角色写一句新留言…");
+    try {
+      const data = await generateFreshWidgetData(config.characterId);
+      const character = loadCharacters().find(item => item.id === config.characterId);
+      const current = loadWidgetConfig();
+      const html = renderWidgetHtml(
+        current.useCustomTemplate ? current.customTemplate : "",
+        data,
+        character?.name || "角色",
+        resolveUserIdentity(config.characterId)?.name || "你",
+      );
+      const previousPngAt = readWidgetDiagnostics()?.pngAt ?? 0;
+      const startedAt = Date.now();
+      const pushed = pushWidgetHtml(html, { widthDp: current.widthDp, heightDp: current.heightDp, scale: current.scale });
+      if (!pushed) throw new Error("新留言未能推送到安卓桌面，请检查组件桥后重试");
+      saveWidgetData(data);
+      rememberWidgetLine(data);
+      setDataVersion(v => v + 1);
+      if (pin) {
+        await waitForNewWidgetImage(previousPngAt, startedAt);
+        const accepted = requestPinWidget();
+        onNotice?.(accepted
+          ? "新留言已生成，已请求系统添加桌面组件"
+          : "新留言已生成；当前启动器未弹出添加窗口，可从系统桌面手动添加组件");
+      } else {
+        onNotice?.("角色的新留言已更新到桌面");
+      }
+    } catch (error) {
+      onNotice?.(error instanceof Error ? error.message : "生成桌面留言失败，请重试");
+    } finally {
+      creatingRef.current = false;
+      setGenerating(false);
     }
-    const ok = requestPinWidget();
-    onNotice?.(ok ? "已请求系统添加桌面小组件。所有实例共用当前角色、内容和样式。" : "当前启动器不支持从应用内添加，请手动在桌面添加小组件。");
-  }, [onNotice]);
-
-  /** 手动塞一条示例内容，方便用户先看看桌面上长什么样。 */
-  const writeSample = useCallback(() => {
-    if (!config.characterId) return;
-    saveWidgetData({
-      characterId: config.characterId,
-      text: SAMPLE_TEXT,
-      status: SAMPLE_STATUS,
-      avatar: loadWidgetData()?.avatar || activeCharacterAvatar,
-      updatedAt: new Date().toISOString(),
-      source: "manual",
-    });
-    setDataVersion(v => v + 1);
-    onNotice?.("已写入示例内容");
-  }, [config.characterId, activeCharacterAvatar, onNotice]);
+  }, [config.characterId, onNotice]);
 
   /** 保存专注组件样式并推到壳侧（styleOnly：不动正在运行的会话状态）。 */
   const saveFocusStyleAndPush = useCallback(() => {
@@ -246,11 +287,11 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
   const profilePreviewHtml = useMemo(() => {
     if (!profileDraft) return "";
     const character = characters.find(item => item.id === profileDraft.characterId);
-    const actual = loadWidgetData(profileDraft.characterId);
+    const actual = loadWidgetProfileData(profileDraft.id);
     const data = actual ?? {
       characterId: profileDraft.characterId,
-      text: SAMPLE_TEXT,
-      status: SAMPLE_STATUS,
+      text: EMPTY_PREVIEW_TEXT,
+      status: "",
       avatar: character?.avatar ?? "",
       updatedAt: new Date().toISOString(),
       source: "manual" as const,
@@ -274,6 +315,10 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
 
   const pushProfileDraft = () => {
     if (!profileDraft) return;
+    if (!loadWidgetProfileData(profileDraft.id)) {
+      onNotice?.("该独立组件还没有留言，请先添加到桌面并生成第一句");
+      return;
+    }
     saveWidgetProfile(profileDraft);
     setProfiles(loadWidgetProfiles());
     if (!hasWidgetBridge()) { onNotice?.("当前 App 版本没有桌面小组件桥，请安装新版 APK。"); return; }
@@ -283,32 +328,49 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
     onNotice?.(ok ? "已提交该配置的原生渲染。添加前请确认桌面诊断显示渲染成功。" : "当前 APK 尚不支持独立小组件配置，需要更新安卓壳。");
   };
 
-  const placeProfileDraft = () => {
-    if (!profileDraft) return;
+  const placeProfileDraft = async () => {
+    if (!profileDraft || creatingRef.current) return;
     if (!hasWidgetBridge()) { onNotice?.("当前 App 版本没有桌面小组件桥，请安装新版 APK。"); return; }
+    if (!profileDraft.characterId) { onNotice?.("请先选择角色"); return; }
+    creatingRef.current = true;
+    setGenerating(true);
+    onNotice?.("正在请角色为新组件写一句话…");
 
-    // 每次「添加到真实桌面」都生成新的 profile ID。否则重复添加同一份草稿时，
-    // Android 会把多个 appWidgetId 绑定到同一缓存，导致第二块小组件与第一块完全相同。
-    const now = new Date().toISOString();
-    const instanceProfile: WidgetProfile = {
-      ...profileDraft,
-      id: "widget-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
-      name: (profileDraft.name.trim() || "桌面实例") + " · 实例 " + (profiles.length + 1),
-      createdAt: now,
-      updatedAt: now,
-    };
-    saveWidgetProfile(instanceProfile);
-    setProfiles(loadWidgetProfiles());
-
-    const pushed = pushWidgetProfileHtml(instanceProfile.id, profilePreviewHtml, {
-      widthDp: instanceProfile.widthDp, heightDp: instanceProfile.heightDp, scale: instanceProfile.scale,
-    });
-    if (!pushed) { onNotice?.("原生侧没有接受这份模板，无法继续添加；配置已保留，可检查 APK 版本后重试。"); return; }
-    const accepted = requestPinWidgetProfile(instanceProfile.id);
-    if (accepted) setProfileDraft(instanceProfile);
-    onNotice?.(accepted
-      ? "已请求系统添加「" + instanceProfile.name + "」。每次添加都会使用新的实例 ID 和独立缓存；请在桌面确认流程中完成添加。"
-      : "当前 APK 或启动器不支持按配置添加，需要更新安卓壳或在桌面手动添加默认小组件。");
+    try {
+      // 新实例先拿到专属留言，再保存配置；不能先用该角色备份的旧内容渲染。
+      const data = await generateFreshWidgetData(profileDraft.characterId);
+      const now = new Date().toISOString();
+      const instanceProfile: WidgetProfile = {
+        ...profileDraft,
+        id: "widget-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
+        name: (profileDraft.name.trim() || "桌面实例") + " · 实例 " + (profiles.length + 1),
+        createdAt: now,
+        updatedAt: now,
+      };
+      const character = loadCharacters().find(item => item.id === data.characterId);
+      const html = injectWidgetCss(
+        renderWidgetHtml(instanceProfile.template, data, character?.name || "角色", resolveUserIdentity(data.characterId)?.name || "你"),
+        instanceProfile.customCss,
+      );
+      const pushed = pushWidgetProfileHtml(instanceProfile.id, html, {
+        widthDp: instanceProfile.widthDp, heightDp: instanceProfile.heightDp, scale: instanceProfile.scale,
+      });
+      if (!pushed) throw new Error("新留言未能推送到安卓桌面，请检查组件桥后重试");
+      saveWidgetProfileData(instanceProfile.id, data);
+      saveWidgetProfile(instanceProfile);
+      rememberWidgetLine(data);
+      setProfiles(loadWidgetProfiles());
+      const accepted = requestPinWidgetProfile(instanceProfile.id);
+      if (accepted) setProfileDraft(instanceProfile);
+      onNotice?.(accepted
+        ? "新留言已生成，已请求系统添加「" + instanceProfile.name + "」"
+        : "新留言已生成；当前启动器未弹出添加窗口，可从系统桌面手动添加组件");
+    } catch (error) {
+      onNotice?.(error instanceof Error ? error.message : "生成独立组件留言失败，请重试");
+    } finally {
+      creatingRef.current = false;
+      setGenerating(false);
+    }
   };
 
   const removeProfileDraft = () => {
@@ -392,11 +454,11 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
           />
         </div>
         <div className="ws-preview-actions">
-          <button type="button" className="ws-btn ghost" onClick={writeSample} disabled={!config.characterId}>
-            写入示例内容
+          <button type="button" className="ws-btn ghost" onClick={() => { void writeFreshDefault(false); }} disabled={!config.characterId || !config.enabled || generating}>
+            {generating ? "正在生成…" : "让角色写一句"}
           </button>
-          <button type="button" className="ws-btn" onClick={pushToNative}>
-            推送到桌面
+          <button type="button" className="ws-btn" onClick={pushToNative} disabled={generating || !config.enabled}>
+            同步现有内容
           </button>
         </div>
         {/* 桌面不对时，用户和我们都得有个依据——别让人只能看着图标干着急。 */}
@@ -442,10 +504,12 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
             ) : (
               <div className="ws-inline-row">
                 <span>{placed ? "桌面已有实例，可再添加一个同款小组件" : "还没有放到桌面上"}</span>
-                <button type="button" className="ws-link" onClick={placeWidget}>{placed ? "再添加默认组件" : "创建桌面实例"}</button>
+                <button type="button" className="ws-link" onClick={() => { void writeFreshDefault(true); }} disabled={generating || !config.characterId}>
+                  {generating ? "正在写新留言…" : placed ? "再添加默认组件" : "创建桌面实例"}
+                </button>
               </div>
             )}
-            <p className="ws-hint">默认组件共用当前角色和样式；下方可创建独立实例。</p>
+            <p className="ws-hint">创建前会先请当前角色写一句新留言，不会直接套用备份里的旧句子。</p>
           </>
         ) : null}
       </div>
@@ -490,7 +554,7 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
             </div>
             <p className="ws-hint">
               这里可以写任意 HTML 和 CSS——渐变、圆角、阴影、字体、透明度、对齐都能用。
-              桌面上显示什么，就是这段代码渲染出来的样子。新增的生活状态占位符复用生活 APP 的虚拟时间、当前活动、地点线索和下一项日程，不用重复配置时钟。小手机运行且调度可用时会刷新；应用完全退出后不保证实时后台更新。
+              桌面上显示什么，就是这段代码渲染出来的样子。日程占位符读取所选角色在 Eye「日程」里的当前时段和下一段安排。小手机运行且调度可用时会刷新；应用完全退出后不保证实时后台更新。
             </p>
 
             {templateExpanded ? (
@@ -580,7 +644,7 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
             ) : null}
             <p className="ws-hint">
               自动生成会在小手机打开或后台保活时触发，错过的时间点不会补。
-              它用「记忆总结」那条辅助 API 配置，没配就退回你第一条 API。
+              首次创建会立即使用「桌面小组件」绑定的 API 生成一次；未单独绑定时沿用该角色的聊天 API。此后自动换话按这里的间隔执行。
             </p>
           </div>
 

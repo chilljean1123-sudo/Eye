@@ -63,19 +63,13 @@ async function generateLine(
     createdAt: new Date().toISOString(),
   };
 
-  let built: Awaited<ReturnType<typeof buildChatPromptMessages>>;
-  try {
-    built = await buildChatPromptMessages(session, [userMessage], {
-      appId: "phone_widget",
-      appTags: ["phone_widget", "status"],
-      // This is a one-shot JSON content generator, not a chat turn. Tool calls
-      // cannot be executed here and must never be emitted into the widget.
-      toolsAllowed: false,
-      forceEnableTools: false,
-    });
-  } catch {
-    return null;
-  }
+  const built = await buildChatPromptMessages(session, [userMessage], {
+    appId: "phone_widget",
+    appTags: ["phone_widget", "status"],
+    // This is a one-shot JSON content generator, not a chat turn.
+    toolsAllowed: false,
+    forceEnableTools: false,
+  });
 
   // 已有用户的内置预设不会因版本升级被覆盖；缺少新条目时单次补入默认约束。
   const hasWidgetPrompt = built.preset?.prompts.some(prompt =>
@@ -96,6 +90,44 @@ async function generateLine(
   // Strict JSON only. Malformed output is discarded rather than displayed as
   // a message; this prevents leaked prompts and unexecuted tool directives.
   return parseWidgetLineOutput(raw);
+}
+
+/** 首次添加桌面组件时强制生成，绕过自动换话开关和间隔；不沿用备份里的旧句子。 */
+export async function generateFreshWidgetData(characterId: string): Promise<WidgetData> {
+  const character = loadCharacters().find(item => item.id === characterId);
+  if (!character) throw new Error("请先选择要在桌面留话的角色");
+  const userName = resolveUserIdentity(characterId)?.name || "用户";
+  const line = await generateLine(character, userName, null);
+  if (!line) throw new Error("API 没有返回有效的桌面留话，请检查模型配置后重试");
+
+  let avatar = character.avatar ?? "";
+  const config = loadWidgetConfig();
+  if (config.useGeneratedAvatar && canGenerateAvatar()) {
+    const generated = await generateWidgetAvatar(character, line.status, line.text);
+    if (generated) avatar = generated;
+  }
+  markWidgetAutoRun();
+  return {
+    characterId,
+    text: line.text,
+    status: line.status,
+    avatar,
+    updatedAt: new Date().toISOString(),
+    source: "auto",
+  };
+}
+
+/** 让角色在后续聊天里记得自己写到桌面上的话。 */
+export function rememberWidgetLine(data: WidgetData): void {
+  try {
+    appendCustomAppTimelineEntry(WIDGET_SOURCE, {
+      characterId: data.characterId,
+      summary: `我在 TA 手机桌面留了一句：${data.text}`,
+      detail: data.status ? `当时的状态标签：${data.status}` : undefined,
+    });
+  } catch {
+    // 留话已写入本地，记录时间线失败不能撤销它。
+  }
 }
 
 /**
@@ -148,15 +180,7 @@ export async function runWidgetAutoGenerate(): Promise<boolean> {
     // 为什么必须记：这句话是角色自己写的，它下次聊天时该记得。不记的话，
     // 用户说「你昨天在桌面写的那句」，角色会一脸茫然——而那句话明明是它写的（实测反馈）。
     // 写完不触发任何回复：时间线只是上下文，什么时候开口由对话本身决定。
-    try {
-      appendCustomAppTimelineEntry(WIDGET_SOURCE, {
-        characterId: character.id,
-        summary: `我在 TA 手机桌面留了一句：${line.text}`,
-        detail: line.status ? `当时的状态标签：${line.status}` : undefined,
-      });
-    } catch {
-      // 记时间线失败不该影响留话本身——话已经写进桌面了
-    }
+    rememberWidgetLine({ characterId: character.id, text: line.text, status: line.status, avatar, updatedAt: new Date().toISOString(), source: "auto" });
     return true;
   } catch (err) {
     console.warn("[Widget] 自动生成失败", err);

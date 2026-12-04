@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -165,12 +167,22 @@ class PerceptionBridge(private val context: Context) {
         ""
     }
 
-    /** 可供「通知感知」白名单选择的已安装应用列表，只返回包名和显示名。 */
+    /** 「通知感知」白名单只列出桌面可启动的普通应用，不列系统组件。 */
     fun installedAppsJson(): String = try {
         val pm = context.packageManager
-        val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+        val seen = HashSet<String>()
+        val apps = pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            0,
+        )
             .asSequence()
-            .filter { it.packageName != context.packageName && it.enabled }
+            .mapNotNull { it.activityInfo?.applicationInfo }
+            .filter { app ->
+                app.packageName != context.packageName && app.enabled &&
+                    ((app.flags and ApplicationInfo.FLAG_SYSTEM) == 0 ||
+                        (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0) &&
+                    seen.add(app.packageName)
+            }
             .map { app ->
                 JSONObject()
                     .put("package", app.packageName)

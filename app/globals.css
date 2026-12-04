@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "../styles/tokens.css";
 @import "../styles/base.css";
+@import "../styles/lock-screen.css";
 @import "../styles/components.css";
 @import "../styles/account.css";
 @import "../styles/phone-shell.css";

@@ -7,6 +7,7 @@ import {
   Code2,
   Download,
   LayoutGrid,
+  Lock,
   PaintBucket,
   Plus,
   RotateCcw,
@@ -64,6 +65,7 @@ type ThemeSection =
   | "menu"
   | "palette"
   | "wallpaper"
+  | "lock"
   | "icons"
   | "widgets"
   | "case"
@@ -164,6 +166,7 @@ const menuIconStyle = (color?: string): CSSProperties => ({
 const SECTION_TITLES: Record<Exclude<ThemeSection, "menu">, string> = {
   palette: "\u4E3B\u9898\u8272",
   wallpaper: "\u58C1\u7EB8",
+  lock: "\u9501\u5C4F",
   icons: "\u56FE\u6807",
   widgets: "\u684C\u9762\u7EC4\u4EF6",
   case: "\u624B\u673A\u58F3",
@@ -171,7 +174,7 @@ const SECTION_TITLES: Record<Exclude<ThemeSection, "menu">, string> = {
   css: "CSS \u53D8\u91CF",
 };
 
-const THEME_SECTIONS = new Set<string>(["menu", "palette", "wallpaper", "icons", "widgets", "case", "text", "css"]);
+const THEME_SECTIONS = new Set<string>(["menu", "palette", "wallpaper", "lock", "icons", "widgets", "case", "text", "css"]);
 
 function isThemeSection(value: string): value is ThemeSection {
   return THEME_SECTIONS.has(value);
@@ -361,6 +364,22 @@ export function PhoneThemeApp({
                 >
                   <span className="card-icon card-icon-glass"><GlassIcon name="agent-computer" /></span>
                   <span className="menu-label appearance-menu-item-label">{"显示形态"}</span>
+                  <span className="menu-right">
+                    <IconChevronRight />
+                  </span>
+                </button>
+                <button
+                  className="menu-item"
+                  type="button"
+                  onClick={() => setSection("lock")}
+                >
+                  <span className="card-icon" style={menuIconStyle(BINDING_ACCENTS.memory)}>
+                    <Lock size={20} strokeWidth={1.75} />
+                  </span>
+                  <span className="menu-label appearance-menu-item-label">锁屏</span>
+                  <span className="menu-right">
+                    <IconChevronRight />
+                  </span>
                 </button>
                 {MENU_ITEMS.filter(item => ["text"].includes(item.section)).map((item) => (
                   <button
@@ -437,6 +456,13 @@ export function PhoneThemeApp({
           </div>
         ) : section === "wallpaper" ? (
           <WallpaperPage
+            draft={draft}
+            onDraftChange={onDraftChange}
+            onApply={onApply}
+            onNotice={onNotice}
+          />
+        ) : section === "lock" ? (
+          <LockScreenSettingsPage
             draft={draft}
             onDraftChange={onDraftChange}
             onApply={onApply}
@@ -1325,6 +1351,240 @@ function IconSkinPage({
 /* ══════════════════════════════════════════
    Wallpaper Page
    ══════════════════════════════════════════ */
+
+const LOCK_PASSWORD_INPUT_STYLE: CSSProperties = {
+  width: "100%",
+  padding: "10px 12px",
+  borderRadius: 12,
+  border: "1px solid var(--c-card-border)",
+  background: "var(--c-input)",
+  fontSize: 14,
+  color: "var(--c-text-title)",
+  letterSpacing: 4,
+  outline: "none",
+};
+
+const LOCK_PRIMARY_BUTTON_CLASS = "rounded-[16px] bg-black px-4 py-2 text-xs font-bold text-white transition-all active:scale-95";
+const LOCK_SECONDARY_BUTTON_CLASS = "rounded-[16px] border border-black/10 px-4 py-2 text-xs font-bold text-[var(--c-text-title)] transition-all active:scale-95";
+
+function LockScreenSettingsPage({
+  draft,
+  onDraftChange,
+  onApply,
+  onNotice,
+}: {
+  draft: ThemeProfile;
+  onDraftChange: (next: ThemeProfile) => void;
+  onApply: (next: ThemeProfile) => Promise<void> | void;
+  onNotice: (text: string) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [passwordEditorOpen, setPasswordEditorOpen] = useState(false);
+  const [passwordValue, setPasswordValue] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [confirmClearPassword, setConfirmClearPassword] = useState(false);
+
+  const hasPassword = /^\d{4,6}$/.test(draft.lockScreenPassword);
+  const previewId = draft.lockScreenWallpaperAssetId || draft.wallpaperAssetId || "";
+
+  useEffect(() => {
+    let cancelled = false;
+    const ids = [draft.lockScreenWallpaperAssetId, draft.wallpaperAssetId]
+      .filter((value): value is string => Boolean(value));
+    if (ids.length === 0) {
+      setPreviews({});
+      return;
+    }
+    getThemeAssetMap(ids).then((map) => {
+      if (!cancelled) setPreviews(map);
+    });
+    return () => { cancelled = true; };
+  }, [draft.lockScreenWallpaperAssetId, draft.wallpaperAssetId]);
+
+  const commit = useCallback(async (next: ThemeProfile) => {
+    const normalized = normalizeThemeProfile(next);
+    onDraftChange(normalized);
+    await onApply(normalized);
+  }, [onApply, onDraftChange]);
+
+  const handleUpload = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const assetId = await saveThemeAssetFromBlob(file, "wallpaper");
+      await commit({
+        ...draft,
+        lockScreenWallpaperAssetId: assetId,
+        wallpaperLibrary: [...draft.wallpaperLibrary, assetId],
+      });
+      onNotice("已设置锁屏壁纸");
+    } catch (error) {
+      onNotice(describeAssetSaveError(error));
+    }
+  }, [commit, draft, onNotice]);
+
+  const openPasswordEditor = useCallback(() => {
+    setPasswordValue("");
+    setPasswordConfirm("");
+    setPasswordError("");
+    setPasswordEditorOpen(true);
+  }, []);
+
+  const handleSavePassword = useCallback(async () => {
+    if (!/^\d{4,6}$/.test(passwordValue)) {
+      setPasswordError("请输入 4-6 位数字密码");
+      return;
+    }
+    if (passwordValue !== passwordConfirm) {
+      setPasswordError("两次输入的密码不一致");
+      return;
+    }
+    await commit({ ...draft, lockScreenPassword: passwordValue });
+    setPasswordEditorOpen(false);
+    onNotice("锁屏密码已保存，下次进入需上滑后输入密码");
+  }, [commit, draft, onNotice, passwordConfirm, passwordValue]);
+
+  return (
+    <div className="theme-section-page" data-bottom-reserve style={{ gap: 14 }}>
+      <div className="menu-group" style={{ padding: 14 }}>
+        <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+          <div
+            style={{
+              width: 84,
+              height: 150,
+              borderRadius: 16,
+              overflow: "hidden",
+              flex: "0 0 auto",
+              background: "linear-gradient(180deg,#47638f,#c9b4c4)",
+              boxShadow: "0 4px 14px rgba(0,0,0,.12)",
+            }}
+          >
+            {previewId && previews[previewId] ? (
+              <img
+                src={previews[previewId]}
+                alt="锁屏壁纸预览"
+                style={{ width: "100%", height: "100%", objectFit: "cover" }}
+              />
+            ) : null}
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: "var(--c-text-title)" }}>锁屏壁纸</div>
+            <p style={{ fontSize: 12, color: "var(--c-text)", marginTop: 6, lineHeight: 1.6 }}>
+              {draft.lockScreenWallpaperAssetId
+                ? "正在使用独立锁屏壁纸。"
+                : draft.wallpaperAssetId
+                  ? "当前跟随桌面壁纸。"
+                  : "未设置壁纸，锁屏显示默认渐变背景。"}
+            </p>
+            <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              <button type="button" className={LOCK_PRIMARY_BUTTON_CLASS} onClick={() => fileRef.current?.click()}>
+                上传图片
+              </button>
+              {draft.lockScreenWallpaperAssetId ? (
+                <button
+                  type="button"
+                  className={LOCK_SECONDARY_BUTTON_CLASS}
+                  onClick={() => {
+                    void commit({ ...draft, lockScreenWallpaperAssetId: null });
+                    onNotice("锁屏已恢复跟随桌面壁纸");
+                  }}
+                >
+                  跟随桌面
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
+
+      <div className="menu-group">
+        <div className="menu-item">
+          <span className="card-icon" style={menuIconStyle(BINDING_ACCENTS.memory)}>
+            <Lock size={20} strokeWidth={1.75} />
+          </span>
+          <span className="menu-label appearance-menu-item-label">锁屏密码</span>
+          <span className="menu-right" style={{ fontSize: 12, color: "var(--c-icon)" }}>
+            {hasPassword ? "已设置" : "未设置"}
+          </span>
+        </div>
+        <div style={{ padding: "0 14px 12px", display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className={LOCK_PRIMARY_BUTTON_CLASS} onClick={openPasswordEditor}>
+            {hasPassword ? "修改密码" : "设置密码"}
+          </button>
+          {hasPassword ? (
+            <button type="button" className={LOCK_SECONDARY_BUTTON_CLASS} onClick={() => setConfirmClearPassword(true)}>
+              关闭密码
+            </button>
+          ) : null}
+        </div>
+        <p style={{ padding: "0 14px 14px", fontSize: 11, color: "var(--c-icon)", lineHeight: 1.7 }}>
+          设置后，打开小手机需要先上滑再输入密码；未设置密码时上滑直接进入。密码为 4-6 位数字，仅保存在本机。
+        </p>
+      </div>
+
+      {passwordEditorOpen && createPortal(
+        <ContentDialog
+          title={hasPassword ? "修改锁屏密码" : "设置锁屏密码"}
+          confirmLabel="保存"
+          cancelLabel="取消"
+          onConfirm={() => { void handleSavePassword(); }}
+          onCancel={() => setPasswordEditorOpen(false)}
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              value={passwordValue}
+              onChange={(event) => {
+                setPasswordValue(event.target.value.replace(/\D/g, "").slice(0, 6));
+                setPasswordError("");
+              }}
+              placeholder="输入 4-6 位数字密码"
+              style={LOCK_PASSWORD_INPUT_STYLE}
+            />
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              value={passwordConfirm}
+              onChange={(event) => {
+                setPasswordConfirm(event.target.value.replace(/\D/g, "").slice(0, 6));
+                setPasswordError("");
+              }}
+              placeholder="再次输入密码"
+              style={LOCK_PASSWORD_INPUT_STYLE}
+            />
+            {passwordError ? (
+              <p style={{ fontSize: 12, color: "var(--c-danger)" }}>{passwordError}</p>
+            ) : null}
+          </div>
+        </ContentDialog>,
+        document.querySelector(".phone-shell") ?? document.body
+      )}
+      {confirmClearPassword && (
+        <ConfirmDialog
+          title="关闭锁屏密码？"
+          message="关闭后，上滑锁屏即可直接进入小手机。"
+          confirmLabel="关闭密码"
+          cancelLabel="取消"
+          onConfirm={() => {
+            void commit({ ...draft, lockScreenPassword: "" });
+            setConfirmClearPassword(false);
+            onNotice("锁屏密码已关闭");
+          }}
+          onCancel={() => setConfirmClearPassword(false)}
+        />
+      )}
+    </div>
+  );
+}
 
 function WallpaperPage({
   draft,

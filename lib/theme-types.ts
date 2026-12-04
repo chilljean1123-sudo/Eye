@@ -38,6 +38,9 @@ export type ThemeProfile = {
   wallpaperX: number;
   wallpaperY: number;
   wallpaperLibrary: string[];
+  // 锁屏：null = 跟随桌面壁纸；空串密码 = 未设置
+  lockScreenWallpaperAssetId: string | null;
+  lockScreenPassword: string;
   // 图标皮肤（扁平化）
   iconSkins: Partial<Record<DesktopIconId, string>>;
   iconSchemes: IconSkinScheme[];
@@ -172,6 +175,8 @@ export const DEFAULT_THEME_PROFILE: ThemeProfile = {
   wallpaperX: 50,
   wallpaperY: 50,
   wallpaperLibrary: [],
+  lockScreenWallpaperAssetId: null,
+  lockScreenPassword: "",
   iconSkins: {},
   iconSchemes: [createDefaultIconScheme()],
   activeIconSchemeId: "icon_scheme_default",
@@ -294,6 +299,12 @@ export function normalizeThemeProfile(raw: unknown): ThemeProfile {
     ? Math.min(100, Math.max(0, source.wallpaperX as number)) : 50;
   base.wallpaperY = typeof source.wallpaperY === "number"
     ? Math.min(100, Math.max(0, source.wallpaperY as number)) : 50;
+
+  // ── Lock screen ──
+  base.lockScreenWallpaperAssetId = typeof source.lockScreenWallpaperAssetId === "string"
+    ? source.lockScreenWallpaperAssetId : null;
+  base.lockScreenPassword = typeof source.lockScreenPassword === "string"
+    && /^\d{4,6}$/.test(source.lockScreenPassword) ? source.lockScreenPassword : "";
 
   // ── Icon schemes ──
   const legacyIconSkins = normalizeIconSkins(source.iconSkins);

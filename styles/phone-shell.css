@@ -1175,7 +1175,7 @@
     display: none;
   }
 
-  .app-root.splash-root {
+  .app-root.lock-root {
     width: 100vw;
     height: 100lvh;
     margin: 0;
@@ -1187,13 +1187,13 @@
     background: var(--c-page-body-bg);
   }
 
-  .splash-shell-wrap {
+  .lock-shell-wrap {
     width: var(--phone-screen-width);
     transform-origin: top left;
   }
 
-  .splash-shell-wrap .phone-case,
-  .splash-shell-wrap .phone-frame {
+  .lock-shell-wrap .phone-case,
+  .lock-shell-wrap .phone-frame {
     width: var(--phone-screen-width);
   }
 }

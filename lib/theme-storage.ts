@@ -350,6 +350,7 @@ export function collectThemeAssetIds(profile: ThemeProfile): string[] {
   );
   return [
     profile.wallpaperAssetId ?? "",
+    profile.lockScreenWallpaperAssetId ?? "",
     profile.fontAssetId ?? "",
     profile.dockSkinAssetId ?? "",
     ...profile.wallpaperLibrary,

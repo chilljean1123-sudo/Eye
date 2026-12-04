@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Toggle } from "@/components/ui/form";
 import { loadCharacters } from "@/lib/character-storage";
+import { hydrateKvDb } from "@/lib/kv-db";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import {
   DEFAULT_WIDGET_TEMPLATE,
@@ -110,14 +111,24 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
   const [generating, setGenerating] = useState(false);
   const creatingRef = useRef(false);
 
-  const characters = useMemo(() => loadCharacters().map(c => ({ id: c.id, name: c.name, avatar: c.avatar ?? "" })), []);
+  const [characters, setCharacters] = useState(() => loadCharacters().map(c => ({ id: c.id, name: c.name, avatar: c.avatar ?? "" })));
+  const selectedCharacterId = characters.some(c => c.id === config.characterId)
+    ? config.characterId
+    : characters[0]?.id || "";
 
   const refresh = useCallback(() => {
+    setCharacters(loadCharacters().map(c => ({ id: c.id, name: c.name, avatar: c.avatar ?? "" })));
     setConfig(loadWidgetConfig());
     setPlaced(isWidgetPlaced());
     setProfiles(loadWidgetProfiles());
     setDataVersion(v => v + 1);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void hydrateKvDb().then(() => { if (active) refresh(); });
+    return () => { active = false; };
+  }, [refresh]);
 
   useEffect(() => {
     const onChange = () => refresh();
@@ -132,17 +143,21 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
     };
   }, [refresh]);
 
-  /* 角色还没选时自动落在第一个角色上：小组件必须知道「这是谁留的话」。 */
-  useEffect(() => {
-    if (!config.characterId && characters.length > 0) {
-      const next = { ...config, characterId: characters[0].id };
-      setConfig(next);
-      saveWidgetConfig(next);
-    }
-  }, [config, characters]);
+  const update = useCallback((patch: Partial<WidgetConfig>) => {
+    // 持久化必须在 React 状态更新器之外完成；事件监听器会同步读取这份配置。
+    const next = { ...loadWidgetConfig(), ...patch };
+    saveWidgetConfig(next);
+    setConfig(next);
+  }, []);
 
-  const activeCharacterName = characters.find(c => c.id === config.characterId)?.name ?? "角色";
-  const activeCharacterAvatar = characters.find(c => c.id === config.characterId)?.avatar ?? "";
+  useEffect(() => {
+    if (selectedCharacterId && config.characterId !== selectedCharacterId) {
+      update({ characterId: selectedCharacterId });
+    }
+  }, [selectedCharacterId, config.characterId, update]);
+
+  const activeCharacterName = characters.find(c => c.id === selectedCharacterId)?.name ?? "角色";
+  const activeCharacterAvatar = characters.find(c => c.id === selectedCharacterId)?.avatar ?? "";
 
   /**
    * 预览 HTML。
@@ -152,14 +167,14 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
    */
   const previewHtml = useMemo(() => {
     void dataVersion; // 依赖它：数据变了要重算
-    const real = generating ? null : loadWidgetData(config.characterId);
+    const real = generating ? null : loadWidgetData(selectedCharacterId);
     // 头像优先级：已有头像 > 角色卡头像。
     // 没开「生成状态头像」、也从没生成过时，以前一律空着 → 预览只剩首字，
     // 跟角色卡里设的头像对不上（用户实报「头像不同步」）。
-    const data = real && real.characterId === config.characterId
+    const data = real && real.characterId === selectedCharacterId
       ? { ...real, avatar: real.avatar || activeCharacterAvatar }
       : {
-        characterId: config.characterId,
+        characterId: selectedCharacterId,
         text: generating ? "正在请角色写一句话…" : EMPTY_PREVIEW_TEXT,
         status: "",
         avatar: activeCharacterAvatar,
@@ -167,15 +182,7 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
         source: "manual" as const,
       };
     return renderWidgetHtml(templateDraft, data, activeCharacterName, "你");
-  }, [templateDraft, config.characterId, activeCharacterName, activeCharacterAvatar, dataVersion, generating]);
-
-  const update = useCallback((patch: Partial<WidgetConfig>) => {
-    setConfig(prev => {
-      const next = { ...prev, ...patch };
-      saveWidgetConfig(next);
-      return next;
-    });
-  }, []);
+  }, [templateDraft, selectedCharacterId, activeCharacterName, activeCharacterAvatar, dataVersion, generating]);
 
   const saveTemplate = useCallback(() => {
     update({ useCustomTemplate: true, customTemplate: templateDraft });
@@ -194,7 +201,7 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
       onNotice?.("当前 App 版本不支持桌面小组件，需要更新安卓壳");
       return;
     }
-    if (!loadWidgetData(config.characterId)) {
+    if (!loadWidgetData(selectedCharacterId)) {
       onNotice?.("还没有角色留言，请先让角色写一句");
       return;
     }
@@ -204,25 +211,26 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
       scale: config.scale,
     });
     onNotice?.(ok ? "已推送到桌面" : "推送失败，请检查壳版本");
-  }, [previewHtml, config.characterId, config.widthDp, config.heightDp, config.scale, onNotice]);
+  }, [previewHtml, selectedCharacterId, config.widthDp, config.heightDp, config.scale, onNotice]);
 
   /** 先获得当前角色的新留言并交给安卓壳，成功后才请求创建系统组件。 */
   const writeFreshDefault = useCallback(async (pin: boolean) => {
     if (creatingRef.current) return;
-    if (!config.characterId) { onNotice?.("请先选择角色"); return; }
+    if (!selectedCharacterId) { onNotice?.("请先选择角色"); return; }
     if (!hasWidgetBridge()) { onNotice?.("当前 App 版本不支持桌面小组件，需要更新安卓壳"); return; }
+    if (loadWidgetConfig().characterId !== selectedCharacterId) update({ characterId: selectedCharacterId });
     creatingRef.current = true;
     setGenerating(true);
     onNotice?.("正在请角色写一句新留言…");
     try {
-      const data = await generateFreshWidgetData(config.characterId);
-      const character = loadCharacters().find(item => item.id === config.characterId);
+      const data = await generateFreshWidgetData(selectedCharacterId);
+      const character = loadCharacters().find(item => item.id === selectedCharacterId);
       const current = loadWidgetConfig();
       const html = renderWidgetHtml(
         current.useCustomTemplate ? current.customTemplate : "",
         data,
         character?.name || "角色",
-        resolveUserIdentity(config.characterId)?.name || "你",
+        resolveUserIdentity(selectedCharacterId)?.name || "你",
       );
       const previousPngAt = readWidgetDiagnostics()?.pngAt ?? 0;
       const startedAt = Date.now();
@@ -246,7 +254,7 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
       creatingRef.current = false;
       setGenerating(false);
     }
-  }, [config.characterId, onNotice]);
+  }, [selectedCharacterId, update, onNotice]);
 
   /** 保存专注组件样式并推到壳侧（styleOnly：不动正在运行的会话状态）。 */
   const saveFocusStyleAndPush = useCallback(() => {
@@ -271,7 +279,7 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
     const profile: WidgetProfile = {
       id: "widget-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
       name: "自定义小组件 " + (profiles.length + 1),
-      characterId: config.characterId || characters[0]?.id || "",
+      characterId: selectedCharacterId,
       template: templateDraft || DEFAULT_WIDGET_TEMPLATE,
       customCss: "",
       widthDp: config.widthDp,
@@ -282,7 +290,7 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
     };
     setProfileDraft(profile);
     onNotice?.("已创建独立配置。可以分别选择角色、编辑 HTML/CSS，再添加到真实桌面。");
-  }, [profiles.length, config, characters, templateDraft, onNotice]);
+  }, [profiles.length, config, selectedCharacterId, templateDraft, onNotice]);
 
   const profilePreviewHtml = useMemo(() => {
     if (!profileDraft) return "";
@@ -454,7 +462,7 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
           />
         </div>
         <div className="ws-preview-actions">
-          <button type="button" className="ws-btn ghost" onClick={() => { void writeFreshDefault(false); }} disabled={!config.characterId || !config.enabled || generating}>
+          <button type="button" className="ws-btn ghost" onClick={() => { void writeFreshDefault(false); }} disabled={!selectedCharacterId || !config.enabled || generating}>
             {generating ? "正在生成…" : "让角色写一句"}
           </button>
           <button type="button" className="ws-btn" onClick={pushToNative} disabled={generating || !config.enabled}>
@@ -493,7 +501,7 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
           <>
             <label className="ws-field">
               显示哪个角色
-              <select value={config.characterId} onChange={e => update({ characterId: e.target.value })}>
+              <select value={selectedCharacterId} onChange={e => update({ characterId: e.target.value })}>
                 {characters.length === 0 ? <option value="">还没有角色</option> : null}
                 {characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
@@ -504,7 +512,7 @@ export function WidgetSettings({ onNotice }: { onNotice?: (msg: string) => void 
             ) : (
               <div className="ws-inline-row">
                 <span>{placed ? "桌面已有实例，可再添加一个同款小组件" : "还没有放到桌面上"}</span>
-                <button type="button" className="ws-link" onClick={() => { void writeFreshDefault(true); }} disabled={generating || !config.characterId}>
+                <button type="button" className="ws-link" onClick={() => { void writeFreshDefault(true); }} disabled={generating || !selectedCharacterId}>
                   {generating ? "正在写新留言…" : placed ? "再添加默认组件" : "创建桌面实例"}
                 </button>
               </div>

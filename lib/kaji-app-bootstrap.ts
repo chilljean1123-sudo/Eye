@@ -12,7 +12,7 @@ import { hydrateKvDb } from "./kv-db";
 
 const KAJI_BASE = "/kaji";
 const KAJI_MANIFEST_ID = "kaji.photobooth";
-const KAJI_BUNDLED_VERSION = "1.0.0";
+const KAJI_BUNDLED_VERSION = "1.1.0";
 const KAJI_SEEDED_VERSION_KEY = "ai_phone_kaji_seeded_version";
 
 function versionParts(version: string): number[] {

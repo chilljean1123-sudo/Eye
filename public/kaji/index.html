@@ -308,11 +308,14 @@
     font: inherit;
     color: inherit;
     text-align: left;
+    user-select: none;
+    -webkit-touch-callout: none;
     transform: rotate(-1.2deg);
-    transition: transform .16s ease, box-shadow .16s ease;
+    transition: transform .16s ease, box-shadow .16s ease, filter .16s ease;
   }
   .photo-card:nth-child(2n) { transform: rotate(1.4deg); }
   .photo-card:active { transform: scale(.975) rotate(0deg); }
+  .photo-card.pressing { transform: scale(.965) rotate(0deg); filter: brightness(.97); }
   .photo-card .tape {
     position: absolute; top: -7px; left: 50%;
     width: 48px; height: 14px;
@@ -1110,7 +1113,7 @@
     grid.innerHTML = "";
     $("wallEmpty").hidden = state.photos.length > 0;
     $("wallSub").textContent = state.photos.length
-      ? state.photos.length + " 张照片，点开看看"
+      ? state.photos.length + " 张照片 · 点开看看，长按保存"
       : "还没贴照片";
 
     state.photos.forEach(function (photo) {
@@ -1128,6 +1131,7 @@
       ph.textContent = "咔叽";
       var img = document.createElement("img");
       img.alt = photo.name || "照片";
+      img.draggable = false;
       ph.appendChild(img);
       card.appendChild(ph);
 
@@ -1148,9 +1152,93 @@
       meta.appendChild(count);
       card.appendChild(meta);
 
-      card.addEventListener("click", function () { openPhoto(photo); });
+      attachLongPress(card, photo);
       grid.appendChild(card);
       observeImage(img, photo.ref);
+    });
+  }
+
+  function photoFilename(photo) {
+    var mime = String(photo.mime || "image/png").toLowerCase();
+    var ext = mime.indexOf("jpeg") >= 0 || mime.indexOf("jpg") >= 0
+      ? "jpg"
+      : mime.indexOf("webp") >= 0 ? "webp" : "png";
+    var base = String(photo.name || "咔叽照片")
+      .replace(/[\\/:*?"<>|\r\n]+/g, "_")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 40) || "咔叽照片";
+    return base + "." + ext;
+  }
+
+  function savePhoto(photo) {
+    toast("正在保存…");
+    return loadMedia(photo.ref).then(function (url) {
+      var filename = photoFilename(photo);
+      if (api.media && api.media.download) {
+        return api.media.download({ dataUrl: url, filename: filename });
+      }
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.rel = "noopener";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      window.setTimeout(function () { a.remove(); }, 1000);
+    }).then(function () {
+      toast("照片已保存");
+    }).catch(function (e) {
+      err(e);
+    });
+  }
+
+  function attachLongPress(card, photo) {
+    var timer = 0;
+    var startX = 0;
+    var startY = 0;
+    var longPressed = false;
+
+    function cancel() {
+      if (timer) {
+        window.clearTimeout(timer);
+        timer = 0;
+      }
+      card.classList.remove("pressing");
+    }
+
+    card.addEventListener("pointerdown", function (e) {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      longPressed = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      card.classList.add("pressing");
+      timer = window.setTimeout(function () {
+        timer = 0;
+        longPressed = true;
+        card.classList.remove("pressing");
+        try {
+          if (navigator.vibrate) navigator.vibrate(15);
+        } catch (_) {}
+        savePhoto(photo);
+      }, 560);
+    });
+    card.addEventListener("pointermove", function (e) {
+      if (!timer) return;
+      if (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10) cancel();
+    });
+    card.addEventListener("pointerup", cancel);
+    card.addEventListener("pointercancel", cancel);
+    card.addEventListener("pointerleave", cancel);
+    card.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    card.addEventListener("click", function (e) {
+      if (longPressed) {
+        longPressed = false;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      openPhoto(photo);
     });
   }
 

@@ -617,6 +617,7 @@ const CUSTOM_APP_CREATOR_GUIDE_LINES = [
   "",
   "const picked = await AiPhone.media.pick({ accept: \"image/*\" });",
   "const saved = await AiPhone.media.save({ dataUrl: picked.file.dataUrl, type: \"custom_app_media\" });",
+  "const downloaded = await AiPhone.media.download({ dataUrl: picked.file.dataUrl, filename: \"照片.png\" });",
   "```",
   "",
   "日程需 `calendar.read`/`calendar.write`；世界书需 `world.read`；媒体需 `media.pick`/`media.save`。",

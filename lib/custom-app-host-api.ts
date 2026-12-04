@@ -9,6 +9,7 @@ import {
   writeCustomAppCollection,
 } from "./custom-app-storage";
 import { buildCustomAppChatTags } from "./custom-app-tags";
+import { downloadFile, downloadUrl } from "./download-utils";
 import { hydrateKvDb } from "./kv-db";
 import { loadCharacters } from "./character-storage";
 import {
@@ -1306,6 +1307,21 @@ export async function saveCustomAppMedia(record: Record<string, unknown>): Promi
     size: blob.size,
     dataUrl: record.returnDataUrl === true ? await getThemeAssetDataUrl(assetId) : undefined,
   };
+}
+
+export async function downloadCustomAppMedia(record: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const dataUrl = cleanText(record.dataUrl, 25_000_000);
+  const url = cleanText(record.url, 4000);
+  const filename = cleanText(record.filename ?? record.name, 160) || "ai-phone-image.png";
+  if (dataUrl) {
+    await downloadFile(dataUrlToBlob(dataUrl), filename);
+    return { ok: true };
+  }
+  if (url) {
+    await downloadUrl(url, filename);
+    return { ok: true };
+  }
+  throw new Error("media.download 需要 dataUrl 或 url。");
 }
 
 export async function runCustomAppAiChat(app: InstalledCustomApp, record: Record<string, unknown>): Promise<Record<string, unknown>> {

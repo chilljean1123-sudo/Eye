@@ -74,6 +74,7 @@ import {
   scheduleCustomAppTask,
   sendCustomAppCard,
   saveCustomAppMedia,
+  downloadCustomAppMedia,
   setCustomAppBadge,
   setCustomAppChatContactState,
   suggestCustomAppMemory,
@@ -407,6 +408,7 @@ html, body { min-height: 100%; }
     media: {
       pick: function(payload){ return request('media.pick', payload || {}); },
       save: function(payload){ return request('media.save', payload || {}); },
+      download: function(payload){ return request('media.download', payload || {}); },
       put: function(payload){ return request('media.put', payload || {}); },
       get: function(payload){ return request('media.get', payload || {}); },
       revoke: function(payload){ return request('media.revoke', payload || {}); },
@@ -1560,6 +1562,10 @@ export function CustomAppRunner({
     if (action === "media.save") {
       requirePermission("media.save");
       return saveCustomAppMedia(record);
+    }
+    if (action === "media.download") {
+      requirePermission("media.save");
+      return downloadCustomAppMedia(record);
     }
 
     // 定位：沙盒 iframe 是不透明源拿不到 navigator.geolocation 权限，由宿主页面代理

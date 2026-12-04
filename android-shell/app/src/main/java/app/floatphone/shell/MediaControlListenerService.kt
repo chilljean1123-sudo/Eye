@@ -30,7 +30,9 @@ class MediaControlListenerService : NotificationListenerService() {
         fun isAccessGranted(context: Context): Boolean {
             val enabled = android.provider.Settings.Secure.getString(
                 context.contentResolver,
-                android.provider.Settings.Secure.ENABLED_NOTIFICATION_LISTENERS,
+                // The key is not exposed as a public SDK constant on all
+                // Android API levels, but the secure setting name is stable.
+                "enabled_notification_listeners",
             ).orEmpty()
             return enabled.split(':').any { it.equals(tokenFor(context).flattenToString(), ignoreCase = true) }
         }

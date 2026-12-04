@@ -33,6 +33,38 @@
   -webkit-user-select: none;
 }
 
+/* 手机端锁屏必须整屏铺满：覆盖 .lock-root 桌面态的 92vw 居中留白，
+   与壳的 @media 移动块 / data-force-mobile 镜像块保持一致。 */
+@media (hover: none) and (pointer: coarse) {
+  .app-root.lock-root {
+    width: 100vw;
+    height: 100lvh;
+    margin: 0;
+    padding: 0;
+    background: #0b1020;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+
+  .lock-shell-wrap {
+    width: var(--phone-screen-width);
+    margin-inline: 0;
+  }
+}
+
+html[data-force-mobile] .app-root.lock-root {
+  width: 100vw;
+  height: 100lvh;
+  margin: 0;
+  padding: 0;
+  background: #0b1020;
+}
+
+html[data-force-mobile] .lock-shell-wrap {
+  width: var(--phone-screen-width);
+  margin-inline: 0;
+}
+
 .lock-screen-bg {
   position: absolute;
   inset: 0;

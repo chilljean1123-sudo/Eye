@@ -1284,7 +1284,7 @@ html[data-force-mobile] .phone-shell-wrap .phone-frame::after {
   display: none;
 }
 
-html[data-force-mobile] .app-root.splash-root {
+html[data-force-mobile] .app-root.lock-root {
   width: 100vw;
   height: 100lvh;
   margin: 0;
@@ -1296,13 +1296,13 @@ html[data-force-mobile] .app-root.splash-root {
   background: var(--c-page-body-bg);
 }
 
-html[data-force-mobile] .splash-shell-wrap {
+html[data-force-mobile] .lock-shell-wrap {
   width: var(--phone-screen-width);
   transform-origin: top left;
 }
 
-html[data-force-mobile] .splash-shell-wrap .phone-case,
-html[data-force-mobile] .splash-shell-wrap .phone-frame {
+html[data-force-mobile] .lock-shell-wrap .phone-case,
+html[data-force-mobile] .lock-shell-wrap .phone-frame {
   width: var(--phone-screen-width);
 }
 

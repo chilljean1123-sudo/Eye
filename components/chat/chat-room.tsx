@@ -3896,6 +3896,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     useEffect(() => {
         const handleCustomAppReplyRequest = (event: Event) => {
             const detail = (event as CustomEvent<{
+                source?: string;
                 sessionId?: string;
                 characterId?: string;
                 handled?: boolean;
@@ -3903,6 +3904,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             }>).detail;
             const requestSessionId = typeof detail?.sessionId === "string" ? detail.sessionId : "";
             const requestCharacterId = typeof detail?.characterId === "string" ? detail.characterId : "";
+            // WebView 退到后台时聊天室仍可能保持挂载；通知要交给可确认结果的后台链路。
+            if (detail?.source === "notification_perception" && document.visibilityState !== "visible") return;
             const matches = requestSessionId
                 ? requestSessionId === session.id
                 : Boolean(requestCharacterId && !session.isGroup && requestCharacterId === session.contactId);

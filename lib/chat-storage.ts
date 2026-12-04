@@ -254,6 +254,8 @@ export type ChatMessage = {
         appTags?: string[];
         appHistoryText?: string;
         appHistoryRole?: ChatMessageRole;
+        /** Android 通知的原生事件 ID；供旁白去重和回复重试使用。 */
+        notificationEventId?: string;
     };
     isTyping?: boolean; // temporary flag for UI rendering
     statusPanel?: string; // AI display-only status content from [状态栏] tags

@@ -204,7 +204,7 @@ export function scheduleFollowUp(sessionId: string, count: number, stateValues?:
     void armFollowUpBailout(sessionId, count, delaySec, fireAt);
 }
 
-export async function requestBackgroundChatReply(sessionId: string): Promise<{ ok: boolean; skipped?: string }> {
+export async function requestBackgroundChatReply(sessionId: string, options?: { silentFailure?: boolean }): Promise<{ ok: boolean; skipped?: string }> {
     if (backgroundReplyFiringSet.has(sessionId)) return { ok: false, skipped: "already_running" };
     const session = loadChatSessions().find(s => s.id === sessionId);
     if (!session) return { ok: false, skipped: "missing_session" };
@@ -232,11 +232,13 @@ export async function requestBackgroundChatReply(sessionId: string): Promise<{ o
         return { ok: true };
     } catch (error: any) {
         console.error("[BackgroundReply] Error:", error);
-        pushChatMessage({
-            sessionId,
-            role: "system",
-            content: `⚠️ 后台回复失败: ${error?.message || String(error)}`,
-        });
+        if (!options?.silentFailure) {
+            pushChatMessage({
+                sessionId,
+                role: "system",
+                content: `⚠️ 后台回复失败: ${error?.message || String(error)}`,
+            });
+        }
         window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId } }));
         return { ok: false };
     } finally {

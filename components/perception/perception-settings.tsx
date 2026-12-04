@@ -361,7 +361,7 @@ export function PerceptionSettings({ onNotice }: { onNotice?: (msg: string) => v
                   <div className="per-field" style={{ alignItems: "center" }}>
                     <div className="per-field-body">
                       <div className="per-field-label">用 AI 现实反应</div>
-                      <div className="per-field-hint">通知会作为旁白写入聊天，并触发角色主动回应；已有现实桥聊天规则时按你的规则执行</div>
+                      <div className="per-field-hint">所选应用的通知会作为系统旁白写入回应角色的聊天室，并触发角色回复</div>
                     </div>
                     <Toggle checked={config.notificationUseAiReaction} onChange={v => saveNotificationSettings({ notificationUseAiReaction: v })} />
                   </div>

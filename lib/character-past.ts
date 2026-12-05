@@ -3,6 +3,7 @@ import type { MemoryEntry } from "./memory-types";
 import { loadMemoryEntriesByType, saveMemoryEntry, deleteMemoryEntry } from "./memory-storage";
 import { loadApiConfigs, loadBindingConfig, resolveBinding } from "./settings-storage";
 import { simpleLLMCall } from "./api-helpers";
+import { jsonrepair } from "jsonrepair";
 
 export const PAST_CATEGORIES: Record<CharacterPastEntry["category"], string> = {
   childhood: "童年", school: "上学", work: "工作", people: "身边的人", other: "其他",
@@ -106,24 +107,68 @@ export async function reconcileCharacterPastMemories(character: Character): Prom
   for (const entry of past) if (entry.remember) await syncCharacterPastMemory(character, entry);
 }
 
-export async function generateCharacterPastDraft(character: Character, entry: CharacterPastEntry, facts: string): Promise<string> {
+export type GeneratedCharacterPast = Pick<CharacterPastEntry, "title" | "timeLabel" | "order" | "summary" | "category" | "disclosure" | "perspective" | "witnessName" | "people" | "keywords" | "body">;
+
+/** 从用户给出的事实/正文提取可审阅的草稿，缺少依据的时间和人名保持未知。 */
+export async function generateCharacterPastDraft(
+  character: Character, entry: CharacterPastEntry, facts: string,
+  options: { writeBody?: boolean; existing?: CharacterPastEntry[]; people?: string[]; keywords?: string[] } = {},
+): Promise<GeneratedCharacterPast> {
   const slot = resolveBinding(loadBindingConfig(), character.id, "chat");
   const api = loadApiConfigs().find(item => item.id === slot.apiConfigId);
   if (!api) throw new Error("先为这个角色绑定聊天 API，才能生成过往。");
   if (!facts.trim() && !entry.summary.trim() && !entry.body.trim()) throw new Error("先写几句真实素材或一句话概要，再让 AI 扩写。");
+  const writeBody = options.writeBody !== false;
+  const timeline = sortCharacterPast(options.existing ?? []).filter(item => item.id !== entry.id)
+    .map(item => `${item.order}｜${item.timeLabel}｜${item.title}`).join("\n") || "暂无";
   const result = await simpleLLMCall(api, [
-    { role: "system", content: "你是角色生平档案的写作助手。请根据给定角色卡和已确认素材撰写可供用户审阅的过往故事草稿。不得与设定冲突；未提供的重大事件、亲属身份、承诺或伤害不要杜撰成既定事实。只输出正文，不要标题、标签或解释。" },
+    { role: "system", content: [
+      "你是角色过往档案的整理助手。只输出一个 JSON 对象，不要 Markdown、解释或思维过程。字段：title, timeLabel, order, summary, category, disclosure, perspective, witnessName, people, keywords, body。",
+      "根据用户已确认素材和正文补齐档案字段；角色卡只用于核对设定，不能从角色卡虚构一段未提供的经历。不得杜撰重大事件、具体年月、年龄、人名或关系。",
+      "title 简短具体；summary 一句话；people 只列素材明确提到的人名；keywords 是素材中有依据的地点、物件、事件或主题，数组最多 12 个；timeLabel 无依据时写「时间未详」。",
+      "order 是时间线排序数字，参考已有目录；无法判断先后时放在最后。category 只能是 childhood/school/work/people/other；disclosure 只能是 spontaneous/asked/avoid；perspective 只能是 self/other。旁人视角无署名时 witnessName 写「一位旁人」，不得编名字。",
+      writeBody ? "body 写成 300-700 字的自然叙述，保持具体、克制；没有依据的细节不要写成事实。" : "body 输出空字符串；用户已写的正文由程序保留，不要复述。",
+    ].join("\n") },
     { role: "user", content: [
       `角色：${character.name}\n角色设定：${character.persona.slice(0, 5000)}\n性格：${character.personality || "未填写"}`,
-      `时间：${entry.timeLabel}；事件：${entry.title}；类别：${PAST_CATEGORIES[entry.category]}`,
-      `视角：${entry.perspective === "self" ? "角色自己的有限回忆" : `${entry.witnessName || "一位旁人"}眼中的TA，只写此人能观察到的事`}`,
-      `已确认素材：${facts.trim() || entry.summary || entry.body}`,
-      `已有正文（若有，请据此改写）：${entry.body || "无"}`,
-      "写成 300-700 字的自然叙述，保持具体、克制；不确定的地方不要补成事实。",
+      `当前已填写字段：${JSON.stringify({ title: entry.title, timeLabel: entry.timeLabel, order: entry.order, summary: entry.summary, category: entry.category, disclosure: entry.disclosure, perspective: entry.perspective, witnessName: entry.witnessName, people: options.people ?? entry.people, keywords: options.keywords ?? entry.keywords })}`,
+      `已确认素材：${facts.trim() || "未另填"}`,
+      `已有正文：${entry.body || "无"}`,
+      `现有时间线目录：\n${timeline}`,
+      "请补全空字段；已有的明确事实不能改动。",
     ].join("\n\n") },
-  ], { temperature: 0.6, max_tokens: 8192, label: `角色过往·${character.name}` });
+  ], { temperature: 0.45, max_tokens: 8192, label: `角色过往·${character.name}` });
   if (result.error || !result.content?.trim() || result.wasTruncated) {
     throw new Error(result.error || "生成未完成，请重试或换一个模型。");
   }
-  return result.content.trim();
+  try {
+    const match = result.content.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("模型没有返回档案数据");
+    const data = JSON.parse(jsonrepair(match[0])) as Record<string, unknown>;
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("档案格式无效");
+    const string = (key: string, limit: number) => typeof data[key] === "string" ? (data[key] as string).trim().slice(0, limit) : "";
+    const words = (key: string) => {
+      const values = Array.isArray(data[key]) ? data[key] as unknown[] : typeof data[key] === "string" ? (data[key] as string).split(/[、，,;；\n]/u) : [];
+      return [...new Set(values.filter((value): value is string => typeof value === "string").map(value => value.trim().slice(0, 60)).filter(Boolean))].slice(0, 12);
+    };
+    const pick = <T extends string>(key: string, values: readonly T[], fallback: T): T => values.find(value => value === data[key]) ?? fallback;
+    const body = writeBody ? string("body", 6000) : entry.body.trim();
+    const title = string("title", 100);
+    const summary = string("summary", 300);
+    if (!body || !title || !summary) throw new Error("模型没有完整生成标题、概要与正文");
+    const lastOrder = Math.max(0, ...(options.existing ?? []).filter(item => item.id !== entry.id).map(item => item.order));
+    const proposedOrder = Number(data.order);
+    return {
+      title, timeLabel: string("timeLabel", 80) || "时间未详",
+      order: Number.isFinite(proposedOrder) && proposedOrder > 0 ? Math.min(100000, proposedOrder) : lastOrder + 1,
+      summary,
+      category: pick("category", ["childhood", "school", "work", "people", "other"] as const, "other"),
+      disclosure: pick("disclosure", ["spontaneous", "asked", "avoid"] as const, "asked"),
+      perspective: pick("perspective", ["self", "other"] as const, entry.perspective),
+      witnessName: string("witnessName", 70) || "一位旁人",
+      people: words("people"), keywords: words("keywords"), body,
+    };
+  } catch (error) {
+    throw new Error(error instanceof Error ? `过往档案解析失败：${error.message}` : "过往档案解析失败，请重试。");
+  }
 }

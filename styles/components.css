@@ -2112,6 +2112,15 @@
 
 /* ── Prompt Viewer Panel ── */
 .pv-panel {
+  --c-card: #ffffff;
+  --c-input: #f4f5f7;
+  --c-text: #323741;
+  --c-text-title: #20242b;
+  --c-icon: #596170;
+  --c-border: #d9dee5;
+  --c-panel-border: #d9dee5;
+  --c-success: #238458;
+  --c-warning: #9b6418;
   position: absolute;
   left: 8px;
   right: 8px;
@@ -2122,10 +2131,11 @@
   flex-direction: column;
   overflow: hidden;
   border-radius: 16px;
-  border: 1px solid rgba(255,255,255,0.2);
-  background: color-mix(in srgb, var(--c-card, var(--c-input)) 78%, transparent);
-  backdrop-filter: blur(28px) saturate(170%);
-  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  border: 1px solid #d9dee5;
+  background: #ffffff;
+  color: #323741;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow:
     0 12px 40px rgba(0,0,0,0.12),
     0 2px 8px rgba(0,0,0,0.06);
@@ -2418,6 +2428,7 @@
 /* Footer */
 .pv-footer {
   padding: 8px 14px;
+  background: #ffffff;
   font-size: calc(11px * var(--app-text-scale, 1));
   color: var(--c-icon);
   display: flex;

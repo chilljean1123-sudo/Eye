@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { Hourglass, Plus, Sparkles, BookOpen, ImagePlus, Trash2, ArrowLeft, Save, RotateCcw } from "lucide-react";
 import type { Character, CharacterPastEntry } from "@/lib/character-types";
-import { createPastId, sortCharacterPast, PAST_CATEGORIES, PAST_DISCLOSURES, generateCharacterPastDraft } from "@/lib/character-past";
+import { createPastId, sortCharacterPast, PAST_CATEGORIES, PAST_DISCLOSURES, generateCharacterPastDraft, type GeneratedCharacterPast } from "@/lib/character-past";
 import { PageShell } from "@/components/ui/page-shell";
 
 type Props = {
@@ -48,30 +48,60 @@ export function CharacterPastPage({ character, onBack, onSave, onDelete }: Props
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const manuallyChosen = useRef(new Set<"order" | "category" | "disclosure" | "perspective">());
   const entries = sortCharacterPast(character.past ?? []);
 
   const openNew = () => {
     const now = new Date().toISOString();
-    setDraft({ id: createPastId(character.id), title: "", timeLabel: "", order: entries.length ? Math.max(...entries.map(entry => entry.order)) + 1 : 1,
+    manuallyChosen.current.clear();
+    setDraft({ id: createPastId(character.id), title: "", timeLabel: "", order: 0,
       summary: "", category: "other", disclosure: "asked", perspective: "self", people: [], keywords: [], body: "", remember: true,
       createdAt: now, updatedAt: now });
     setFacts(""); setPeopleText(""); setKeywordsText(""); setError("");
   };
   const patch = (value: Partial<CharacterPastEntry>) => setDraft(current => current ? { ...current, ...value } : null);
 
+  const mergeGenerated = (current: CharacterPastEntry, generated: GeneratedCharacterPast, writeBody: boolean) => {
+    const people = splitWords(peopleText);
+    const keywords = splitWords(keywordsText);
+    const perspective = manuallyChosen.current.has("perspective") ? current.perspective : generated.perspective;
+    const next: CharacterPastEntry = {
+      ...current,
+      title: current.title.trim() || generated.title,
+      timeLabel: current.timeLabel.trim() || generated.timeLabel,
+      order: current.order > 0 ? current.order : generated.order,
+      summary: current.summary.trim() || generated.summary,
+      category: manuallyChosen.current.has("category") ? current.category : generated.category,
+      disclosure: manuallyChosen.current.has("disclosure") ? current.disclosure : generated.disclosure,
+      perspective,
+      witnessName: perspective === "other" ? current.witnessName?.trim() || generated.witnessName : undefined,
+      people: people.length ? people : generated.people,
+      keywords: keywords.length ? keywords : generated.keywords,
+      body: writeBody ? generated.body : current.body,
+    };
+    setDraft(next);
+    setPeopleText(next.people.join("、"));
+    setKeywordsText(next.keywords.join("、"));
+    return next;
+  };
+
   const save = async () => {
     if (!draft || busy) return;
-    if (!draft.title.trim() || !draft.summary.trim() || !draft.body.trim()) {
-      setError("标题、概要和正文都要填写。"); return;
-    }
-    if (draft.perspective === "other" && !draft.witnessName?.trim()) {
-      setError("请写下讲述这段往事的人是谁。"); return;
-    }
-    if (draft.body.length > 6000) { setError("正文请控制在 6000 字以内。"); return; }
     setBusy(true); setError("");
     try {
-      await onSave({ ...draft, people: splitWords(peopleText), keywords: splitWords(keywordsText), title: draft.title.trim(), timeLabel: draft.timeLabel.trim(), summary: draft.summary.trim(),
-        body: draft.body.trim(), witnessName: draft.witnessName?.trim(), updatedAt: new Date().toISOString() });
+      let ready = draft;
+      if (ready.body.length > 6000) throw new Error("正文请控制在 6000 字以内。");
+      if (!ready.body.trim() || !ready.title.trim() || !ready.timeLabel.trim() || !ready.summary.trim() || ready.order <= 0
+          || (ready.perspective === "other" && !ready.witnessName?.trim()) || !splitWords(peopleText).length || !splitWords(keywordsText).length) {
+        const writeBody = !ready.body.trim();
+        const generated = await generateCharacterPastDraft(character, ready, facts, { writeBody, existing: entries, people: splitWords(peopleText), keywords: splitWords(keywordsText) });
+        ready = mergeGenerated(ready, generated, writeBody);
+      }
+      if (!ready.title.trim() || !ready.summary.trim() || !ready.body.trim()) throw new Error("标题、概要和正文都要填写。");
+      if (ready.perspective === "other" && !ready.witnessName?.trim()) throw new Error("请写下讲述这段往事的人是谁。");
+      if (ready.body.length > 6000) throw new Error("正文请控制在 6000 字以内。");
+      await onSave({ ...ready, title: ready.title.trim(), timeLabel: ready.timeLabel.trim(), summary: ready.summary.trim(),
+        body: ready.body.trim(), updatedAt: new Date().toISOString() });
       setDraft(null); setFacts("");
     } catch (err) { setError(err instanceof Error ? err.message : "保存失败，请重试。"); }
     finally { setBusy(false); }
@@ -79,11 +109,10 @@ export function CharacterPastPage({ character, onBack, onSave, onDelete }: Props
 
   const generate = async () => {
     if (!draft || busy) return;
-    if (draft.perspective === "other" && !draft.witnessName?.trim()) { setError("先写下旁观者的名字。"); return; }
     setBusy(true); setError("");
     try {
-      const body = await generateCharacterPastDraft(character, draft, facts);
-      patch({ body, summary: draft.summary || body.replace(/\s+/g, " ").slice(0, 85) });
+      const generated = await generateCharacterPastDraft(character, draft, facts, { existing: entries, people: splitWords(peopleText), keywords: splitWords(keywordsText) });
+      mergeGenerated(draft, generated, true);
     } catch (err) { setError(err instanceof Error ? err.message : "生成失败。"); }
     finally { setBusy(false); }
   };
@@ -113,7 +142,7 @@ export function CharacterPastPage({ character, onBack, onSave, onDelete }: Props
           <div className="char-past-list">
             <div className="char-past-list-top"><span>时间线</span><button type="button" onClick={openNew}><Plus size={16} /> 写一段</button></div>
             {entries.length ? entries.map(entry => (
-              <button className="char-past-card" type="button" key={entry.id} onClick={() => { setDraft({ ...entry }); setPeopleText(entry.people.join("、")); setKeywordsText(entry.keywords.join("、")); setFacts(""); setError(""); }}>
+              <button className="char-past-card" type="button" key={entry.id} onClick={() => { manuallyChosen.current = new Set(["order", "category", "disclosure", "perspective"]); setDraft({ ...entry }); setPeopleText(entry.people.join("、")); setKeywordsText(entry.keywords.join("、")); setFacts(""); setError(""); }}>
                 <span className="char-past-card-node" />
                 <div className="char-past-card-meta"><span>{entry.timeLabel || "时间未定"}</span><span>{PAST_CATEGORIES[entry.category]}</span></div>
                 <div className="char-past-card-main">
@@ -129,17 +158,17 @@ export function CharacterPastPage({ character, onBack, onSave, onDelete }: Props
           <div className="char-past-editor">
             <div className="char-past-editor-head"><button type="button" onClick={() => setDraft(null)} disabled={busy}><ArrowLeft size={16} /> 时间线</button><span>{entries.some(entry => entry.id === draft.id) ? "编辑往事" : "新的往事"}</span></div>
             <label>标题<input value={draft.title} maxLength={100} onChange={event => patch({ title: event.target.value })} placeholder="例如：体育馆后头的储物室" /></label>
-            <div className="char-past-grid"><label>那是什么时候<input value={draft.timeLabel} maxLength={80} onChange={event => patch({ timeLabel: event.target.value })} placeholder="十七岁那年的秋天" /></label><label>时间顺序<input type="number" value={draft.order} onChange={event => patch({ order: Number(event.target.value) || 0 })} /></label></div>
+            <div className="char-past-grid"><label>那是什么时候<input value={draft.timeLabel} maxLength={80} onChange={event => patch({ timeLabel: event.target.value })} placeholder="十七岁那年的秋天" /></label><label>时间顺序<input type="number" value={draft.order || ""} placeholder="自动安排" onChange={event => { manuallyChosen.current.add("order"); patch({ order: Number(event.target.value) || 0 }); }} /></label></div>
             <label>一句话概要<textarea rows={2} value={draft.summary} maxLength={300} onChange={event => patch({ summary: event.target.value })} placeholder="这件事发生了什么，后来留下了什么" /></label>
-            <div className="char-past-field"><span>属于哪段岁月</span><div className="char-past-pills">{categories.map(([key, label]) => <button type="button" key={key} className={draft.category === key ? "selected" : ""} onClick={() => patch({ category: key })}>{label}</button>)}</div></div>
-            <div className="char-past-field"><span>TA 会怎么提起</span><div className="char-past-pills">{disclosures.map(([key, label]) => <button type="button" key={key} className={draft.disclosure === key ? "selected" : ""} onClick={() => patch({ disclosure: key })}>{label}</button>)}</div></div>
-            <div className="char-past-field"><span>谁在讲这件事</span><div className="char-past-pills"><button type="button" className={draft.perspective === "self" ? "selected" : ""} onClick={() => patch({ perspective: "self" })}>TA 自己</button><button type="button" className={draft.perspective === "other" ? "selected" : ""} onClick={() => patch({ perspective: "other" })}>别人眼里的 TA</button></div></div>
+            <div className="char-past-field"><span>属于哪段岁月</span><div className="char-past-pills">{categories.map(([key, label]) => <button type="button" key={key} className={draft.category === key ? "selected" : ""} onClick={() => { manuallyChosen.current.add("category"); patch({ category: key }); }}>{label}</button>)}</div></div>
+            <div className="char-past-field"><span>TA 会怎么提起</span><div className="char-past-pills">{disclosures.map(([key, label]) => <button type="button" key={key} className={draft.disclosure === key ? "selected" : ""} onClick={() => { manuallyChosen.current.add("disclosure"); patch({ disclosure: key }); }}>{label}</button>)}</div></div>
+            <div className="char-past-field"><span>谁在讲这件事</span><div className="char-past-pills"><button type="button" className={draft.perspective === "self" ? "selected" : ""} onClick={() => { manuallyChosen.current.add("perspective"); patch({ perspective: "self" }); }}>TA 自己</button><button type="button" className={draft.perspective === "other" ? "selected" : ""} onClick={() => { manuallyChosen.current.add("perspective"); patch({ perspective: "other" }); }}>别人眼里的 TA</button></div></div>
             {draft.perspective === "other" && <label>讲述者是谁<input value={draft.witnessName || ""} maxLength={70} onChange={event => patch({ witnessName: event.target.value })} placeholder="例如：赵鹏、班主任、邻居" /></label>}
             <label>涉及的人<input value={peopleText} onChange={event => setPeopleText(event.target.value)} placeholder="用顿号分隔人名" /></label>
             <label>唤起关键词<input value={keywordsText} onChange={event => setKeywordsText(event.target.value)} placeholder="地点、物件、事件名；聊到这些才想起正文" /></label>
             <label>给 AI 的真实素材<textarea rows={3} value={facts} onChange={event => setFacts(event.target.value)} placeholder="只写你确定的事实。AI 会据此起草，不会直接保存。" /></label>
-            <div className="char-past-ai"><button type="button" onClick={generate} disabled={busy}><Sparkles size={16} /> {busy ? "处理中…" : "用 API 起草正文"}</button>
-              <button type="button" disabled={busy || !draft.body.trim()} onClick={() => { setFacts(draft.body); setDraft({ ...draft, id: createPastId(character.id), title: `${draft.title} · 另一种视角`, perspective: "other", witnessName: "", body: "", createdAt: new Date().toISOString() }); }}><RotateCcw size={15} /> 换个视角另写</button></div>
+            <div className="char-past-ai"><button type="button" onClick={generate} disabled={busy}><Sparkles size={16} /> {busy ? "处理中…" : "用 API 起草并补全"}</button>
+              <button type="button" disabled={busy || !draft.body.trim()} onClick={() => { manuallyChosen.current.add("perspective"); setFacts(draft.body); setDraft({ ...draft, id: createPastId(character.id), title: `${draft.title} · 另一种视角`, perspective: "other", witnessName: "", body: "", createdAt: new Date().toISOString() }); }}><RotateCcw size={15} /> 换个视角另写</button></div>
             <label>正文<textarea className="char-past-body-input" rows={10} value={draft.body} onChange={event => patch({ body: event.target.value })} placeholder="从当时的场景写起。无论手写还是 AI 起草，保存前都可以改。" /></label>
             <label>配图<input value={draft.imageUrl?.startsWith("data:") ? "" : draft.imageUrl || ""} onChange={event => patch({ imageUrl: event.target.value })} placeholder="可填图片链接，或选择本机图片" /></label>
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={async event => { const file = event.target.files?.[0]; if (!file) return; try { patch({ imageUrl: await readPastImage(file) }); setError(""); } catch (err) { setError(err instanceof Error ? err.message : "图片读取失败"); } event.target.value = ""; }} />

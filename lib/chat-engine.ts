@@ -63,6 +63,8 @@ import { maybeRunSummarization } from "./memory-summarizer";
 import { prepareShortTermContext } from "./short-term-assembler";
 import { parseActionTags, dispatchActions } from "./action-parser";
 import { findEnabledToolForSchema, getEnabledTools, type EnabledTool } from "./tool-storage";
+import { getCurrentAvatarRequest, getUserAvatarImages } from "./character-avatar-action";
+import { CHARACTER_AVATAR_CAPABILITY_ID } from "./internal-capability-storage";
 import { formatToolsForPrompt, formatToolSchema } from "./tool-prompt";
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults } from "./tool-executor";
 import type { ToolCall, ToolResult } from "./tool-executor";
@@ -1828,6 +1830,9 @@ export async function buildChatPromptMessages(
     regexes: RegexConfig[];
     userIdentity: ReturnType<typeof resolveUserIdentity>;
     toolsEnabled: boolean;
+    enabledTools: EnabledTool[];
+    avatarRequestMessageId?: string;
+    avatarImageMessageIds?: string[];
 }> {
     const chars = loadCharacters();
     const character = chars.find(c => c.id === session.contactId);
@@ -1894,9 +1899,14 @@ export async function buildChatPromptMessages(
     const isOfflineMode = options?.appTags?.includes("offline") === true;
     const effectiveAppTags = mergeAppTags(options?.appTags, promptProfile?.appTags, resolvedAppId);
     const toolsAllowed = options?.toolsAllowed !== false && !isOfflineMode;
-    const enabledTools = toolsAllowed ? getEnabledTools(resolvedAppId) : [];
-    const toolsEnabled = enabledTools.length > 0
-        && (options?.forceEnableTools === true || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags));
+    const configuredTools = toolsAllowed ? getEnabledTools(resolvedAppId) : [];
+    const avatarRequest = resolvedAppId === "chat" ? getCurrentAvatarRequest(session.id) : null;
+    const avatarImages = avatarRequest ? getUserAvatarImages(session.id) : [];
+    const avatarTool = configuredTools.find(tool => tool.sourceId === CHARACTER_AVATAR_CAPABILITY_ID);
+    const presetAllowsTools = options?.forceEnableTools === true || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags);
+    const avatarOnly = !presetAllowsTools && Boolean(avatarTool && avatarImages.length);
+    const enabledTools = avatarOnly ? [avatarTool!] : configuredTools;
+    const toolsEnabled = enabledTools.length > 0 && (presetAllowsTools || avatarOnly);
     const usesNativeActions = Boolean(toolsEnabled && nativeToolProtocolForConfig(config));
     const { recentBlocks, truncatedHistory, wbActivationContext, unifiedRecentItems } = prepareShortTermContext(character.id, resolvedAppId, {
         history: historyForPrompt,
@@ -1994,6 +2004,21 @@ export async function buildChatPromptMessages(
         offlineSummaryTag: preset?.story_summary_tag?.trim() || "summary",
         nativeToolHistory: usesNativeActions,
     });
+    if (avatarRequest && avatarTool && avatarImages.length && toolsEnabled) {
+        llmMessages.push({
+            role: "system",
+            content: [
+                "用户本轮要求更换你的角色头像。先调用「更换自己的头像」真正更新，成功后再自然回应；不要只口头答应。只能使用当前聊天中用户发过的图片。",
+                "用户图片目录（从近到远；参数 imageIndex 为序号）：",
+                ...avatarImages.map((message, index) => `${index + 1}. ${message.createdAt}${message.mediaData?.label ? `，说明：${JSON.stringify(message.mediaData.label.slice(0, 80))}` : ""}`),
+                "根据用户指明的图片选序号；未指明时使用最近一张（1）。没有成功调用时不要声称已更换。",
+            ].join("\n"),
+        });
+        if (avatarOnly && !usesNativeActions) llmMessages.push({
+            role: "system",
+            content: `${formatToolsForPrompt(enabledTools)}\n本轮可以直接输出 [执行动作:更换自己的头像({"imageIndex":1})]，其中 imageIndex 改成用户指定图片的编号。`,
+        });
+    }
     if (promptProfile?.output === "plain_text") {
         llmMessages.push({
             role: "system",
@@ -2019,7 +2044,7 @@ export async function buildChatPromptMessages(
     const perceptionInjection = maybeBuildStatusInjection();
     if (perceptionInjection) llmMessages.push({ role: "system", content: perceptionInjection });
 
-    return { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled };
+    return { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled, enabledTools, avatarRequestMessageId: avatarRequest?.messageId, avatarImageMessageIds: avatarImages.map(image => image.id) };
 }
 
 export type ChatCompletionCallbacks = {
@@ -2178,10 +2203,12 @@ async function generateNativeChatCompletion(
         options?: ChatPromptBuildOptions & { signal?: AbortSignal };
         callbacks?: ChatCompletionCallbacks;
         bailoutRef: ReplyBailoutRef;
+        enabledTools: EnabledTool[];
+        avatarRequestMessageId?: string;
+        avatarImageMessageIds?: string[];
     },
 ): Promise<ChatCompletionResult> {
-    const { session, llmMessages, character, config, preset, regexes, userIdentity, options, callbacks, bailoutRef } = params;
-    const enabledTools = getEnabledTools(options?.appId ?? "chat");
+    const { session, llmMessages, character, config, preset, regexes, userIdentity, options, callbacks, bailoutRef, enabledTools, avatarRequestMessageId, avatarImageMessageIds } = params;
     const requestAppTags = mergeAppTags(options?.appTags, options?.promptProfile?.appTags, options?.appId ?? "chat");
     const persistedSession = loadChatSessions().find(item => item.id === session.id);
     let expandedSourceIds = normalizeNativeExpandedToolSourceIds(
@@ -2321,6 +2348,8 @@ async function generateNativeChatCompletion(
                     sessionId: session.id,
                     characterId: session.contactId,
                     sourceEngine: "chat",
+                    avatarRequestMessageId,
+                    avatarImageMessageIds,
                     signal: options?.signal,
                     onShortcutCommandCreated: onlyNativeCall ? async command => {
                         const resultMarker = `__FLOAT_SHORTCUT_RESULT_${command.id}__`;
@@ -2584,7 +2613,7 @@ async function generateChatCompletionCore(
     callbacks: ChatCompletionCallbacks | undefined,
     bailoutRef: ReplyBailoutRef,
 ): Promise<ChatCompletionResult> {
-    const { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled } = await buildChatPromptMessages(session, history, options);
+    const { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled, enabledTools, avatarRequestMessageId, avatarImageMessageIds } = await buildChatPromptMessages(session, history, options);
     const requestAppTags = mergeAppTags(options?.appTags, options?.promptProfile?.appTags, options?.appId ?? "chat");
 
     // 追问有自己的排期时兜底（followup:key），这里只为普通回复生成挂单。
@@ -2631,7 +2660,7 @@ async function generateChatCompletionCore(
         }).catch(() => undefined);
     }
 
-    if (toolsEnabled && nativeToolProtocolForConfig(config) && getEnabledTools(options?.appId ?? "chat").length > 0) {
+    if (toolsEnabled && nativeToolProtocolForConfig(config) && enabledTools.length > 0) {
         return generateNativeChatCompletion({
             session,
             llmMessages,
@@ -2643,6 +2672,9 @@ async function generateChatCompletionCore(
             options,
             callbacks,
             bailoutRef,
+            enabledTools,
+            avatarRequestMessageId,
+            avatarImageMessageIds,
         });
     }
 
@@ -2800,6 +2832,8 @@ async function generateChatCompletionCore(
                     sessionId: session.id,
                     characterId: session.contactId,
                     sourceEngine: "chat",
+                    avatarRequestMessageId,
+                    avatarImageMessageIds,
                     signal: options?.signal,
                     onShortcutCommandCreated: onlyToolCall ? async command => {
                         const resultMarker = `__FLOAT_SHORTCUT_RESULT_${command.id}__`;

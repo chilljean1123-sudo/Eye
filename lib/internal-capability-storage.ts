@@ -7,6 +7,7 @@ const INTERNAL_CAPABILITIES_KEY = "ai_phone_internal_capabilities_v1";
 registerKvMigration(INTERNAL_CAPABILITIES_KEY);
 
 export const MEMORY_WRITE_CAPABILITY_ID = "memory_write";
+export const CHARACTER_AVATAR_CAPABILITY_ID = "character_avatar_change";
 export const NOTE_WALL_CAPABILITY_ID = "note_wall_service";
 export const PHOTO_WALL_CAPABILITY_ID = "photo_wall_service";
 export const MUSIC_CONTROL_CAPABILITY_ID = "music_control";
@@ -40,6 +41,7 @@ export const MEMO_CAPABILITY_ID = "memo_archive";
  * **新增内置工具时，记得把名字加到这里。**
  */
 export const RESERVED_INTERNAL_TOOL_NAMES: string[] = [
+    "更换自己的头像",
     "在桌面留句话",
     "请求看屏幕",
     "查看手机状态",
@@ -1541,6 +1543,15 @@ const TOOLBOX_MANAGEMENT_USAGE_GUIDE = [
 
 const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
     {
+        id: CHARACTER_AVATAR_CAPABILITY_ID,
+        name: "更换自己的头像",
+        description: "仅在用户明确要求换头像时，从当前聊天中用户发来的图片里选择一张，真的更新自己的角色头像；图片按最近发送顺序编号。",
+        enabled: true,
+        mode: "auto",
+        createdAt: 0,
+        updatedAt: 0,
+    },
+    {
         id: REALITY_BRIDGE_CAPABILITY_ID,
         name: "现实桥",
         description: "你活在{{user}}的小手机里，而现实桥是通向 TA 真实世界的那座桥：当你想知道 TA 真实手机上的实时状态（电量、健康数据等），或想替 TA 运行登记过的快捷指令时，主动使用现实桥，不要凭空猜测现实情况。",
@@ -1773,6 +1784,7 @@ export function getEnabledInternalCapabilities(appId?: string): InternalCapabili
     if (appId !== "chat" && appId !== "group_chat") return [];
     return loadInternalCapabilities().filter(item => {
         if (!item.enabled || item.mode === "off") return false;
+        if (item.id === CHARACTER_AVATAR_CAPABILITY_ID && appId !== "chat") return false;
         // 角色电脑是可插拔模块：没连接就不注入，模型完全看不见
         if (item.id === MEMO_CAPABILITY_ID && appId === "group_chat") return false;
         if (item.id === AGENT_COMPUTER_CAPABILITY_ID && !isAgentComputerConfigured()) return false;
@@ -1781,6 +1793,18 @@ export function getEnabledInternalCapabilities(appId?: string): InternalCapabili
 }
 
 export function getInternalCapabilityToolDefinition(capability: InternalCapabilityConfig): InternalToolDefinition | null {
+    if (capability.id === CHARACTER_AVATAR_CAPABILITY_ID) {
+        return {
+            name: capability.name,
+            description: capability.description,
+            parameterSchema: JSON.stringify({
+                type: "object",
+                properties: { imageIndex: { type: "integer", description: "用户发来的图片编号，最近一张为 1" } },
+                required: ["imageIndex"],
+            }),
+            usageGuide: "动作：更换自己的头像。仅在用户本轮明确要求你换头像时使用。参数 imageIndex 为当前聊天用户图片目录中的编号，最近一张为 1。成功后再自然回应，不要只口头答应。不能用其他角色、系统消息或你自己发的图片。",
+        };
+    }
     if (capability.id === MEMORY_WRITE_CAPABILITY_ID) {
         return {
             name: capability.name,

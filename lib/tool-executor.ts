@@ -23,7 +23,8 @@ import {
 } from "./tool-storage";
 import { executeCustomAppToolCall } from "./custom-app-tool-runtime";
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
-import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
+import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, CHARACTER_AVATAR_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
+import { changeCharacterAvatarFromChat } from "./character-avatar-action";
 import { checkQueryCooldown, describeStatusByFocus, filterStatusBySwitches, hasPerceptionBridge, loadPerceptionConfig, loadPerceptionStatus, markQueryPerformed } from "./perception";
 import { notifyDeviceAction, runDeviceAction } from "./device-action";
 import { formatEventTime, hasCalendarBridge, hasCalendarReadPermission, hasCalendarWritePermission, insertSystemCalendarEvent, loadSystemCalendarConfig, readSystemCalendarEvents } from "./system-calendar";
@@ -99,6 +100,8 @@ export type ToolExecutionContext = {
     sessionId?: string;
     characterId?: string;
     sourceEngine?: "chat" | "group_chat" | "custom_app";
+    avatarRequestMessageId?: string;
+    avatarImageMessageIds?: string[];
     signal?: AbortSignal;
     onShortcutCommandCreated?: (command: {
         id: string;
@@ -787,6 +790,19 @@ function normalizeInternalToolResult(result: ToolResult): ToolResult {
 }
 
 async function executeInternalTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult | null> {
+    if (call.name === "更换自己的头像") {
+        const capability = getInternalCapability(CHARACTER_AVATAR_CAPABILITY_ID);
+        if (!capability?.enabled || capability.mode === "off" || !context?.sessionId || !context.characterId || !context.avatarRequestMessageId || !context.avatarImageMessageIds?.length || context.appId !== "chat" || context.sourceEngine !== "chat") {
+            return { name: call.name, success: false, error: "当前聊天不能更换角色头像" };
+        }
+        try {
+            const imageIndex = Number(call.args?.imageIndex ?? 1);
+            const result = await changeCharacterAvatarFromChat(context.sessionId, context.characterId, imageIndex, context.avatarRequestMessageId, context.avatarImageMessageIds);
+            return { name: call.name, success: true, data: result, userNotice: result };
+        } catch (error) {
+            return { name: call.name, success: false, error: error instanceof Error ? error.message : String(error) };
+        }
+    }
     if (isNoteWallToolName(call.name)) return executeNoteWallTool(call, context);
     if (isMusicControlToolName(call.name)) return executeMusicControlTool(call, context);
     if (isCalendarToolName(call.name)) return executeCalendarTool(call, context);

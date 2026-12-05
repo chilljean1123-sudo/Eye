@@ -28,6 +28,7 @@ import remarkGfm from "remark-gfm";
 import { createPortal } from "react-dom";
 
 import { loadCharacters } from "@/lib/character-storage";
+import { CHARACTER_AVATAR_CHANGED_EVENT } from "@/lib/character-avatar-action";
 import { Character } from "@/lib/character-types";
 import { loadCustomAppChatPlusActions, type RegisteredCustomAppChatPlusAction } from "@/lib/custom-app-chat-directives";
 import { CUSTOM_APPS_UPDATED_EVENT, getInstalledCustomApp } from "@/lib/custom-app-storage";
@@ -1086,6 +1087,17 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const chars = loadCharacters();
         return chars.find(c => c.id === session.contactId) || null;
     });
+    useEffect(() => {
+        setCharacter(loadCharacters().find(c => c.id === session.contactId) || null);
+        const onAvatarChanged = (event: Event) => {
+            const detail = (event as CustomEvent<{ characterId: string; avatar: string }>).detail;
+            if (detail?.characterId === session.contactId) {
+                setCharacter(current => current ? { ...current, avatar: detail.avatar } : loadCharacters().find(c => c.id === session.contactId) || null);
+            }
+        };
+        window.addEventListener(CHARACTER_AVATAR_CHANGED_EVENT, onAvatarChanged);
+        return () => window.removeEventListener(CHARACTER_AVATAR_CHANGED_EVENT, onAvatarChanged);
+    }, [session.contactId]);
     const [isGenerating, setIsGenerating] = useState(false);
     const [offlineMode, setOfflineMode] = useState(false);
     const [theaterMode, setTheaterMode] = useState(() => kvGet(CHAT_THEATER_MODE_PREFIX + session.id) === "1");

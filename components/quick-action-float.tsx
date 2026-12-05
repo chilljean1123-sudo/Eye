@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
-import { BookOpen, Check, ChevronDown, Code2, SlidersHorizontal, UserRound, X } from "lucide-react";
+import { BookOpen, Check, ChevronDown, Code2, RefreshCw, Search, SlidersHorizontal, UserRound, X } from "lucide-react";
 import { CHAT_APP_SETTINGS_UPDATED_EVENT, loadChatAppSettings } from "@/lib/chat-storage";
 import {
     getFloatingDockState,
@@ -17,12 +17,16 @@ import {
     loadApiConfigs,
     loadBindingConfig,
     loadWorldBooks,
+    resolveBinding,
+    saveApiConfigs,
     saveBindingConfig,
     setCharacterBinding,
 } from "@/lib/settings-storage";
 import type { ApiConfig, BindingConfig, BindingSlot, WorldBookConfig } from "@/lib/settings-types";
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
+import { fetchApiModelNames } from "@/lib/api-model-list";
+import { determineBaseUrl } from "@/lib/api-helpers";
 
 type QuickScope = "global" | "character";
 type FloatingPosition = { left: number; top: number };
@@ -49,6 +53,11 @@ function itemName<T extends { id: string; name?: string }>(items: T[], id?: stri
     return items.find(item => item.id === id)?.name || "已删除的配置";
 }
 
+function apiHost(api: ApiConfig): string {
+    try { return new URL(determineBaseUrl(api)).host; }
+    catch { return "地址未设置"; }
+}
+
 function getStatusSafeTop(element: HTMLElement): number {
     const raw = window.getComputedStyle(element).getPropertyValue("--safe-area-top");
     const safeAreaTop = Number.parseFloat(raw);
@@ -62,6 +71,10 @@ export function QuickActionFloat() {
     const [selectedCharId, setSelectedCharId] = useState("");
     const [config, setConfig] = useState<BindingConfig>(EMPTY_BINDING_CONFIG);
     const [apiConfigs, setApiConfigs] = useState<ApiConfig[]>([]);
+    const [fetchedModels, setFetchedModels] = useState<Record<string, string[]>>({});
+    const [modelSearch, setModelSearch] = useState("");
+    const [modelError, setModelError] = useState("");
+    const [fetchingApiId, setFetchingApiId] = useState<string | null>(null);
     const [worldBooks, setWorldBooks] = useState<WorldBookConfig[]>([]);
     const [characters, setCharacters] = useState<Character[]>([]);
     const [floatingPosition, setFloatingPosition] = useState<FloatingPosition | null>(null);
@@ -74,6 +87,8 @@ export function QuickActionFloat() {
     const floatingButtonRef = useRef<HTMLButtonElement | null>(null);
     const floatingDragRef = useRef<FloatingDragState | null>(null);
     const suppressFloatingClickRef = useRef(false);
+    const modelFetchRef = useRef<AbortController | null>(null);
+    const modelSourceRef = useRef<Record<string, string>>({});
 
     const handleClose = useCallback(() => {
         setOpen(false);
@@ -201,13 +216,72 @@ export function QuickActionFloat() {
         return getCharacterBinding(config, selectedCharId).defaults;
     }, [config, scope, selectedCharId]);
 
+    const selectedChatApiId = scope === "character" && selectedCharId
+        ? getCharacterBinding(config, selectedCharId).appOverrides.chat?.apiConfigId || currentSlot.apiConfigId
+        : currentSlot.apiConfigId;
+    const activeApiId = scope === "character" && selectedCharId
+        ? resolveBinding(config, selectedCharId, "chat").apiConfigId
+        : selectedChatApiId;
+    const activeApi = apiConfigs.find(api => api.id === activeApiId);
+    const activeSource = activeApi ? `${activeApi.provider}\n${activeApi.baseUrl || ""}\n${activeApi.apiKey}` : "";
+    const availableModels = activeApi && modelSourceRef.current[activeApi.id] === activeSource ? fetchedModels[activeApi.id] : undefined;
+    const filteredModels = (availableModels || []).filter(model => model.toLocaleLowerCase().includes(modelSearch.trim().toLocaleLowerCase()));
+
+    useEffect(() => {
+        modelFetchRef.current?.abort();
+        setFetchingApiId(null);
+        setModelSearch("");
+        setModelError("");
+    }, [activeApiId, activeSource, open]);
+
+    useEffect(() => () => modelFetchRef.current?.abort(), []);
+
+    const fetchModels = useCallback(async () => {
+        if (!activeApi) return;
+        modelFetchRef.current?.abort();
+        const controller = new AbortController();
+        modelFetchRef.current = controller;
+        setFetchingApiId(activeApi.id);
+        setModelError("");
+        let timedOut = false;
+        const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, 20_000);
+        try {
+            const models = await fetchApiModelNames(activeApi, controller.signal);
+            if (controller.signal.aborted) return;
+            modelSourceRef.current[activeApi.id] = `${activeApi.provider}\n${activeApi.baseUrl || ""}\n${activeApi.apiKey}`;
+            setFetchedModels(prev => ({ ...prev, [activeApi.id]: models }));
+            if (!models.length) setModelError("这个地址没有返回模型，可直接输入模型名称。");
+        } catch (error) {
+            if (controller.signal.aborted) {
+                if (timedOut && modelFetchRef.current === controller && open) setModelError("拉取超时，请检查地址或切换备用 API。");
+                return;
+            }
+            setModelError(error instanceof Error ? error.message : "模型列表拉取失败");
+        } finally {
+            window.clearTimeout(timeout);
+            if (modelFetchRef.current === controller) {
+                modelFetchRef.current = null;
+                setFetchingApiId(null);
+            }
+        }
+    }, [activeApi, open]);
+
+    const selectModel = useCallback((model: string) => {
+        if (!activeApi || !model.trim()) return;
+        const next = apiConfigs.map(api => api.id === activeApi.id ? { ...api, defaultModel: model.trim() } : api);
+        saveApiConfigs(next);
+        setApiConfigs(next);
+        setModelSearch("");
+        window.dispatchEvent(new CustomEvent("settings-bindings-updated"));
+    }, [activeApi, apiConfigs]);
+
     const selectedCharacter = useMemo(
         () => characters.find(character => character.id === selectedCharId) || null,
         [characters, selectedCharId]
     );
     const selectedWorldBookIds = currentSlot.worldBookIds || [];
     const selectedWorldBookNames = selectedWorldBookIds.map(id => itemName(worldBooks, id)).filter(Boolean);
-    const inheritedApiName = scope === "character" ? itemName(apiConfigs, config.globalDefaults.apiConfigId) : "";
+    const inheritedApiName = scope === "character" ? itemName(apiConfigs, config.appDefaults?.chat?.apiConfigId || config.globalDefaults.apiConfigId) : "";
     const inheritedWorldBookNames = scope === "character"
         ? (config.globalDefaults.worldBookIds || []).map(id => itemName(worldBooks, id)).filter(Boolean)
         : [];
@@ -224,9 +298,13 @@ export function QuickActionFloat() {
         }
         if (!selectedCharId) return;
         const binding = getCharacterBinding(config, selectedCharId);
+        const chatOverride = { ...binding.appOverrides.chat };
+        if (apiConfigId) chatOverride.apiConfigId = apiConfigId;
+        else delete chatOverride.apiConfigId;
         persistConfig(setCharacterBinding(config, {
             ...binding,
             defaults: { ...binding.defaults, apiConfigId: apiConfigId || undefined },
+            appOverrides: { ...binding.appOverrides, chat: chatOverride },
         }));
     }, [config, persistConfig, scope, selectedCharId]);
 
@@ -383,8 +461,8 @@ export function QuickActionFloat() {
     const inheritApiLabel = scope === "global"
         ? "未设置"
         : inheritedApiName
-            ? `继承全局：${inheritedApiName}`
-            : "继承全局";
+            ? `继承上级：${inheritedApiName}`
+            : "继承上级";
     const inheritWorldBookLabel = scope === "global"
         ? "未设置"
         : inheritedWorldBookNames.length > 0
@@ -512,21 +590,21 @@ export function QuickActionFloat() {
                             </label>
                         ) : null}
 
-                        <section className="quick-action-section" data-disabled={characterDisabled ? "" : undefined}>
+                        <section className="quick-action-section quick-action-api-section" data-disabled={characterDisabled ? "" : undefined}>
                             <div className="quick-action-section-heading">
-                                <span><Code2 size={16} />API</span>
-                                {currentSlot.apiConfigId ? <small>{itemName(apiConfigs, currentSlot.apiConfigId)}</small> : <small>{scope === "global" ? "未设置" : "继承"}</small>}
+                                <span><Code2 size={16} />连接方案</span>
+                                {activeApiId ? <small>{itemName(apiConfigs, activeApiId)}</small> : <small>{scope === "global" ? "未设置" : "继承"}</small>}
                             </div>
                             <div className="quick-action-option-list">
                                 <button
                                     type="button"
                                     className="quick-action-option"
-                                    data-selected={!currentSlot.apiConfigId}
+                                    data-selected={!selectedChatApiId}
                                     disabled={characterDisabled}
                                     onClick={() => updateApiConfig(undefined)}
                                 >
                                     <span>{inheritApiLabel}</span>
-                                    {!currentSlot.apiConfigId ? <Check size={15} /> : null}
+                                    {!selectedChatApiId ? <Check size={15} /> : null}
                                 </button>
                                 {apiConfigs.length === 0 ? (
                                     <div className="quick-action-empty">暂无 API 配置</div>
@@ -535,15 +613,61 @@ export function QuickActionFloat() {
                                         type="button"
                                         key={api.id}
                                         className="quick-action-option"
-                                        data-selected={currentSlot.apiConfigId === api.id}
+                                        data-selected={selectedChatApiId === api.id}
                                         disabled={characterDisabled}
                                         onClick={() => updateApiConfig(api.id)}
                                     >
-                                        <span>{api.name || api.defaultModel || api.provider}</span>
-                                        {currentSlot.apiConfigId === api.id ? <Check size={15} /> : null}
+                                        <span className="quick-action-api-label"><strong>{api.name || api.provider}</strong><small>{apiHost(api)} · {api.defaultModel || "未选模型"}</small></span>
+                                        {selectedChatApiId === api.id ? <Check size={15} /> : null}
                                     </button>
                                 ))}
                             </div>
+                        </section>
+
+                        <section className="quick-action-section quick-action-model-section" data-disabled={characterDisabled || !activeApi ? "" : undefined}>
+                            <div className="quick-action-section-heading">
+                                <span><Search size={16} />当前模型</span>
+                                <button type="button" className="quick-action-clear-btn" disabled={characterDisabled || !activeApi || fetchingApiId === activeApi.id}
+                                    onClick={fetchModels} aria-label="从当前 API 拉取模型列表">
+                                    <RefreshCw size={13} className={fetchingApiId === activeApi?.id ? "quick-action-spinning" : ""} />
+                                    {fetchingApiId === activeApi?.id ? "拉取中" : "拉取模型"}
+                                </button>
+                            </div>
+                            {activeApi ? (
+                                <>
+                                    <div className="quick-action-model-current" title={activeApi.defaultModel || "未设置"}>
+                                        <span>{activeApi.name || activeApi.provider}</span>
+                                        <strong>{activeApi.defaultModel || "尚未选择模型"}</strong>
+                                    </div>
+                                    <label className="quick-action-model-search">
+                                        <Search size={15} />
+                                        <input type="search" value={modelSearch} onChange={event => setModelSearch(event.target.value)}
+                                            onFocus={() => { if (!availableModels && fetchingApiId !== activeApi.id) void fetchModels(); }}
+                                            placeholder="搜索模型名称，也可输入完整名称" disabled={characterDisabled} aria-label="搜索模型名称" />
+                                    </label>
+                                    {modelError && <p className="quick-action-model-error" role="status">{modelError}</p>}
+                                    {availableModels && (
+                                        <div className="quick-action-model-list" aria-label="可用模型">
+                                            {filteredModels.length ? filteredModels.slice(0, 80).map(model => (
+                                                <button key={model} type="button" className="quick-action-option" data-selected={activeApi.defaultModel === model}
+                                                    disabled={characterDisabled} onClick={() => selectModel(model)}>
+                                                    <span title={model}>{model}</span>{activeApi.defaultModel === model && <Check size={15} />}
+                                                </button>
+                                            )) : <div className="quick-action-empty">{modelSearch ? "没有匹配的模型" : "没有可用模型"}</div>}
+                                            {filteredModels.length > 80 && <small className="quick-action-model-hint">还有 {filteredModels.length - 80} 个结果，输入关键词继续筛选</small>}
+                                        </div>
+                                    )}
+                                    {modelSearch.trim() && !availableModels?.some(model => model.toLocaleLowerCase() === modelSearch.trim().toLocaleLowerCase())
+                                        && filteredModels.length === 0 && (
+                                        <button type="button" className="quick-action-model-manual" disabled={characterDisabled}
+                                            onClick={() => selectModel(modelSearch)} title="当 API 未提供模型列表时，可按已知的完整模型 ID 填入">
+                                            使用「{modelSearch.trim()}」作为模型名称
+                                        </button>
+                                    )}
+                                    {!availableModels && !modelError && <p className="quick-action-model-hint">点「拉取模型」后搜索并选择；列表不可用时可输入完整模型 ID。</p>}
+                                    <p className="quick-action-model-hint">所选模型会保存为这份 API 方案的默认模型。</p>
+                                </>
+                            ) : <div className="quick-action-empty">先选择一个已保存的 API 方案</div>}
                         </section>
 
                         <section className="quick-action-section" data-disabled={characterDisabled ? "" : undefined}>

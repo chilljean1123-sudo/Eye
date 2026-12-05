@@ -1979,6 +1979,71 @@
   white-space: nowrap;
 }
 
+.quick-action-option .quick-action-api-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.quick-action-api-label strong,
+.quick-action-api-label small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-action-api-label small { font-size: calc(10px*var(--app-text-scale,1)); font-weight: 500; opacity: .65; }
+
+.quick-action-model-section { gap: 10px; }
+.quick-action-api-section .quick-action-option-list { max-height: 150px; overflow-y: auto; overscroll-behavior: contain; }
+
+.quick-action-model-section .quick-action-clear-btn { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+
+.quick-action-spinning { animation: quick-action-spin .85s linear infinite; }
+@keyframes quick-action-spin { to { transform: rotate(360deg); } }
+
+.quick-action-model-current {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 11px;
+  border: 1px solid rgba(37, 154, 145, .18);
+  border-radius: 13px;
+  background: rgba(126, 232, 205, .14);
+}
+
+.quick-action-model-current span { font-size: calc(10px*var(--app-text-scale,1)); color: var(--c-text); }
+.quick-action-model-current strong { font-size: calc(12px*var(--app-text-scale,1)); overflow-wrap: anywhere; }
+
+.quick-action-model-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 11px;
+  border-radius: 12px;
+  color: var(--c-text);
+  background: rgba(255, 255, 255, .58);
+}
+
+.quick-action-model-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  color: var(--c-text-title);
+  background: transparent;
+  font-size: calc(12px*var(--app-text-scale,1));
+}
+
+.quick-action-model-list { display: flex; flex-direction: column; gap: 5px; max-height: 176px; overflow-y: auto; overscroll-behavior: contain; }
+.quick-action-model-list .quick-action-option { min-height: 36px; overflow-wrap: anywhere; }
+.quick-action-model-list .quick-action-option span { white-space: normal; overflow-wrap: anywhere; }
+.quick-action-model-hint { margin: 0; color: var(--c-text); font-size: calc(10.5px*var(--app-text-scale,1)); line-height: 1.5; }
+.quick-action-model-error { margin: 0; color: #9d4b50; font-size: calc(11px*var(--app-text-scale,1)); line-height: 1.5; overflow-wrap: anywhere; }
+.quick-action-model-manual { width: 100%; padding: 9px 11px; border: 1px dashed #51a8a0; border-radius: 12px; color: #10776f; background: rgba(255,255,255,.42); text-align: left; font-size: calc(11px*var(--app-text-scale,1)); overflow-wrap: anywhere; }
+
 .quick-action-option svg {
   flex: 0 0 auto;
   color: #139085;

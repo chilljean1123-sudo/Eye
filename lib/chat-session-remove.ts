@@ -11,6 +11,7 @@ import { saveStatusRegionConfig } from "./chat-status-region";
 import { setSessionKeyboardAutoSendDebounce, setSessionKeyboardAutoSendEnabled } from "./keyboard-auto-send-config";
 import { PENDING_REPLY_PREFIX } from "./friend-request-engine";
 import { kvRemove } from "./kv-db";
+import { clearLastActualPromptSnapshot } from "./debug-store";
 
 // 与 chat-room.tsx 里的同名常量保持一致（备份模块 data-management/modules.ts 也在用同样的字面量）
 const GENERATING_PREFIX = "chat-generating:";
@@ -26,6 +27,7 @@ export function removeChatSessionCompletely(sessionId: string): void {
     // 会话本体 + 线上消息 + 线下记录
     deleteChatSession(sessionId);
     clearChatOfflineTurns(sessionId);
+    clearLastActualPromptSnapshot(sessionId);
 
     // 按 sessionId 存的零散开关
     kvRemove(GENERATING_PREFIX + sessionId);

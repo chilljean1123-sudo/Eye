@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useSyncExternalStore, useMemo, useCallback, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
-import { getDebugChatState, getDebugPromptSnapshot, subscribeDebugChatState, subscribeDebugPromptSnapshot, type DebugPromptSnapshot } from "@/lib/debug-store";
+import { getDebugChatState, getDebugPromptSnapshot, getActualPromptRevision, getLastActualPromptSnapshot, subscribeActualPromptSnapshot, subscribeDebugChatState, subscribeDebugPromptSnapshot, type DebugPromptSnapshot } from "@/lib/debug-store";
 import { previewPromptRequestSnapshot, ChatEngineError } from "@/lib/chat-engine";
 import { previewGroupPromptRequestSnapshot } from "@/lib/group-chat-engine";
 import { FileText, Tags, X } from "lucide-react";
@@ -54,10 +54,11 @@ import { resolveUserIdentity } from "@/lib/settings-storage";
 import type { BookChapter } from "@/lib/reading-types";
 import type { CoCreateMode } from "@/lib/cocreate-types";
 import type { MapWorld, GameSave } from "@/lib/map-types";
+import { hydrateKvDb } from "@/lib/kv-db";
 
 
 type CoreDebugMode = "chat" | "moments" | "calendar" | "story" | "vn";
-type DebugMode = CoreDebugMode | ExtraPromptAppId;
+type DebugMode = CoreDebugMode | ExtraPromptAppId | "actual";
 
 type UnifiedMessage = {
     role: string;
@@ -105,6 +106,7 @@ function isExtraPromptMode(mode: DebugMode): mode is ExtraPromptAppId {
 export function DebugPromptPanel() {
     const chatState = useSyncExternalStore(subscribeDebugChatState, getDebugChatState, () => null);
     const promptSnapshot = useSyncExternalStore(subscribeDebugPromptSnapshot, getDebugPromptSnapshot, () => null);
+    const actualPromptRevision = useSyncExternalStore(subscribeActualPromptSnapshot, getActualPromptRevision, () => 0);
     const [collapsed, setCollapsed] = useState(true);
     const [enabled, setEnabled] = useState(false);
     const [mode, setMode] = useState<DebugMode>("chat");
@@ -116,6 +118,7 @@ export function DebugPromptPanel() {
     const floatingDragRef = useRef<FloatingDragState | null>(null);
     const suppressFloatingClickRef = useRef(false);
     const [selectedChatSessionId, setSelectedChatSessionId] = useState("");
+    const [actualSearch, setActualSearch] = useState("");
     const [followUpMode, setFollowUpMode] = useState(false);
     const [offlinePreviewMode, setOfflinePreviewMode] = useState(false);
     const [offlinePendingText, setOfflinePendingText] = useState("");
@@ -187,7 +190,7 @@ export function DebugPromptPanel() {
     const [sessionsVersion, setSessionsVersion] = useState(0);
     useEffect(() => {
         let cancelled = false;
-        void hydrateChatStorage().then(() => {
+        void Promise.allSettled([hydrateChatStorage(), hydrateKvDb()]).then(() => {
             if (!cancelled) setSessionsVersion(v => v + 1);
         });
         return () => { cancelled = true; };
@@ -224,6 +227,10 @@ export function DebugPromptPanel() {
     const activeChatSession = chatSessionOptions.find(option => option.session.id === selectedChatSessionId)?.session
         ?? chatState?.session
         ?? null;
+    const activeActualSnapshot = useMemo(
+        () => activeChatSession ? getLastActualPromptSnapshot(activeChatSession.id) : null,
+        [activeChatSession?.id, actualPromptRevision, sessionsVersion],
+    );
     const activeChatSnapshot: DebugPromptSnapshot | null = (() => {
         if (!activeChatSession) return null;
         if (!promptSnapshot) return null;
@@ -245,6 +252,7 @@ export function DebugPromptPanel() {
         setVnResult(null);
         setExtraResult(null);
         setError(null);
+        setActualSearch("");
         setExpandedIdx(new Set()); setBadgesShownIdx(new Set());
     }, [activeChatSession?.id, mode, extraAppId, readingMode]);
 
@@ -301,8 +309,21 @@ export function DebugPromptPanel() {
         requestAnimationFrame(() => { scrollRef.current?.scrollTo(0, 0); });
     }, [activeChatSnapshot?.id, mode]);
 
+    useEffect(() => {
+        if (mode !== "actual" || !activeActualSnapshot) return;
+        setExpandedIdx(new Set()); setBadgesShownIdx(new Set());
+        requestAnimationFrame(() => { scrollRef.current?.scrollTo(0, 0); });
+    }, [activeActualSnapshot?.id, mode]);
+
     // Get unified messages for display.
     const displayMessages: UnifiedMessage[] = (() => {
+        if (mode === "actual" && activeActualSnapshot) {
+            return activeActualSnapshot.messages.map(message => ({
+                role: message.role,
+                content: message.content,
+                marker: message.marker,
+            }));
+        }
         if (mode === "chat" && activeChatSnapshot) {
             return activeChatSnapshot.messages.map(m => ({
                 role: m.role,
@@ -358,7 +379,9 @@ export function DebugPromptPanel() {
         return [];
     })();
 
-    const resultMeta = mode === "chat"
+    const resultMeta = mode === "actual"
+        ? activeActualSnapshot
+        : mode === "chat"
         ? activeChatSnapshot
         : mode === "moments"
             ? momentsResult
@@ -750,8 +773,12 @@ export function DebugPromptPanel() {
 
     const totalChars = displayMessages.reduce((sum, m) => sum + stringifyContent(m.content).length, 0);
     const estimatedTokens = Math.round(totalChars / 2);
+    const actualMatchCount = mode === "actual" && actualSearch.trim()
+        ? displayMessages.filter(message => stringifyContent(message.content).toLocaleLowerCase().includes(actualSearch.trim().toLocaleLowerCase())).length
+        : displayMessages.length;
 
     const debugTabs: [DebugMode, string][] = [
+        ["actual", "实际调用"],
         ["chat", activeChatSession?.isGroup ? "群聊" : "聊天"],
         ["moments", "朋友圈"],
         ["calendar", "日历"],
@@ -1088,7 +1115,7 @@ export function DebugPromptPanel() {
 
             {/* Toolbar */}
             <div className="pv-toolbar">
-                {mode === "chat" && (
+                {(mode === "chat" || mode === "actual") && (
                     <>
                         <select
                             value={activeChatSession?.id || ""}
@@ -1100,15 +1127,15 @@ export function DebugPromptPanel() {
                                 <option key={option.session.id} value={option.session.id}>{option.label}</option>
                             ))}
                         </select>
-                        <button onClick={handleChatPreview} disabled={loading || !activeChatSession} className="pv-btn pv-btn-primary">
+                        {mode === "chat" && <button onClick={handleChatPreview} disabled={loading || !activeChatSession} className="pv-btn pv-btn-primary">
                             {loading ? "加载中..." : "预览 Prompt"}
-                        </button>
-                        {activeChatSession && !activeChatSession.isGroup && (
+                        </button>}
+                        {mode === "chat" && activeChatSession && !activeChatSession.isGroup && (
                             <button onClick={() => setFollowUpMode(f => !f)} className="pv-toggle" {...(followUpMode ? { "data-active": "" } : {})}>
                                 {followUpMode ? "追发 ON" : "追发 OFF"}
                             </button>
                         )}
-                        {activeChatSession && (
+                        {mode === "chat" && activeChatSession && (
                             <>
                                 <button onClick={() => { setOfflinePreviewMode(v => !v); }} className="pv-toggle" {...(offlinePreviewMode ? { "data-active": "" } : {})}>
                                     {offlinePreviewMode ? "线下 ON" : "线下 OFF"}
@@ -1122,6 +1149,9 @@ export function DebugPromptPanel() {
                                     />
                                 )}
                             </>
+                        )}
+                        {mode === "actual" && activeActualSnapshot && (
+                            <span className="pv-actual-timestamp">{new Date(activeActualSnapshot.timestamp).toLocaleString("zh-CN")} · {activeActualSnapshot.requestKind === "completion" ? "文本调用" : "工具调用"}</span>
                         )}
                     </>
                 )}
@@ -1178,14 +1208,31 @@ export function DebugPromptPanel() {
             <div ref={scrollRef} className="pv-body">
                 {error && <div className="pv-error">{error}</div>}
 
+                {mode === "actual" && activeActualSnapshot && (
+                    <div className="pv-actual-inspector">
+                        <p>上一轮送往模型的请求内容。可搜索预设片段、世界书条目或角色信息；这里能确认内容是否发送，无法判断模型是否遵循。</p>
+                        <input type="search" className="pv-actual-search" value={actualSearch}
+                            onChange={event => setActualSearch(event.target.value)} placeholder="在实际请求中搜索关键词" aria-label="搜索实际调用内容" />
+                        {actualSearch.trim() && <small>匹配 {actualMatchCount} 条消息</small>}
+                    </div>
+                )}
+
                 {displayMessages.map((msg, idx) => {
                     const isExpanded = expandedIdx.has(idx);
                     const textContent = stringifyContent(msg.content);
-                    const preview = textContent.slice(0, 120);
+                    const actualQuery = mode === "actual" ? actualSearch.trim().toLocaleLowerCase() : "";
+                    const matchStart = actualQuery ? textContent.toLocaleLowerCase().indexOf(actualQuery) : -1;
+                    const excerptStart = Math.max(0, matchStart - 70);
+                    const excerptEnd = Math.min(textContent.length, matchStart + actualQuery.length + 100);
+                    const preview = matchStart >= 0
+                        ? `${excerptStart ? "…" : ""}${textContent.slice(excerptStart, excerptEnd)}${excerptEnd < textContent.length ? "…" : ""}`
+                        : textContent.slice(0, 120);
                     const needsTruncation = textContent.length > 120;
                     const markerBadges = splitMarkerBadges(msg.marker);
 
                     const badgesVisible = badgesShownIdx.has(idx);
+
+                    if (actualQuery && matchStart < 0) return null;
 
                     return (
                         <div key={idx} className="pv-msg">
@@ -1222,15 +1269,21 @@ export function DebugPromptPanel() {
                                 maxHeight: isExpanded ? undefined : 60,
                                 overflow: isExpanded ? undefined : "hidden",
                             }}>
-                                {isExpanded ? textContent : (needsTruncation ? preview + "..." : preview)}
+                                {isExpanded ? textContent : (matchStart >= 0 ? preview : needsTruncation ? preview + "..." : preview)}
                             </div>
                         </div>
                     );
                 })}
 
+                {mode === "actual" && !!actualSearch.trim() && displayMessages.length > 0 && actualMatchCount === 0 && (
+                    <div className="pv-empty">这次实际请求中没有找到这个词。</div>
+                )}
+
                 {displayMessages.length === 0 && !error && (
                     <div className="pv-empty">
-                        {mode === "chat"
+                        {mode === "actual"
+                            ? (activeChatSession ? "这段聊天还没有实际调用记录。发出一轮消息后会保留最近一次发送给模型的内容，预览不会计入。" : "选择一个聊天，查看上一轮实际调用。")
+                            : mode === "chat"
                             ? (activeChatSession
                                 ? (offlinePreviewMode ? "点击「预览 Prompt」查看线下模式的真实提示词（含 <content> 与摘要 XML）" : "点击「预览 Prompt」查看下一轮会发送的真实提示词")
                                 : "选择聊天对象后点击「预览 Prompt」")

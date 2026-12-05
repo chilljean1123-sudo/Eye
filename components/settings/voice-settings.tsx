@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@/components/ui/modal";
 import { Toggle, Input } from "@/components/ui/form";
 import { Alert } from "@/components/ui/feedback";
 
-const SUPPORTED_VOICE_PROVIDERS = new Set(["Minimax", "OpenAI"]);
+const SUPPORTED_VOICE_PROVIDERS = new Set(["Minimax", "OpenAI", "FishAudio"]);
 const MINIMAX_BASE_URL_OPTIONS = [
     { id: "cn", label: "国内版", baseUrl: "https://api.minimaxi.com/v1" },
     { id: "global", label: "海外版", baseUrl: "https://api.minimax.io/v1" },
@@ -30,6 +30,7 @@ const VOICE_PROVIDER_OPTIONS = [
     { value: "OpenAI", label: "OpenAI TTS" },
     { value: "MinimaxCN", label: "Minimax 语音国内版" },
     { value: "MinimaxGlobal", label: "Minimax 语音海外版" },
+    { value: "FishAudio", label: "Fish Audio" },
 ];
 
 const DEFAULT_VOICE_CONFIGS: VoiceApiConfig[] = [
@@ -182,7 +183,7 @@ function uniqueOptions(options: VoiceOption[]): VoiceOption[] {
 }
 
 function defaultVoiceOptions(provider: string): VoiceOption[] {
-    return provider === "OpenAI" ? DEFAULT_OPENAI_VOICES : DEFAULT_MINIMAX_VOICES;
+    return provider === "OpenAI" ? DEFAULT_OPENAI_VOICES : provider === "Minimax" ? DEFAULT_MINIMAX_VOICES : [];
 }
 
 function voiceOptionsForConfig(config: VoiceApiConfig, fetchedVoices: Record<string, VoiceOption[]>): VoiceOption[] {
@@ -222,6 +223,7 @@ function makeCloneVoiceId(config: VoiceApiConfig): string {
 
 function providerSelectValue(config: VoiceApiConfig): string {
     if (config.provider === "OpenAI") return "OpenAI";
+    if (config.provider === "FishAudio") return "FishAudio";
     return config.baseUrl === GLOBAL_MINIMAX_BASE_URL ? "MinimaxGlobal" : "MinimaxCN";
 }
 
@@ -246,6 +248,8 @@ export function VoiceSettings() {
     const [isFetching, setIsFetching] = useState<Record<string, boolean>>({});
     const [fetchedVoices, setFetchedVoices] = useState<Record<string, VoiceOption[]>>({});
     const [fetchError, setFetchError] = useState<Record<string, string>>({});
+    const [fishVoicePages, setFishVoicePages] = useState<Record<string, number>>({});
+    const [fishVoicesHasMore, setFishVoicesHasMore] = useState<Record<string, boolean>>({});
 
     // Load from localStorage on mount
     useEffect(() => {
@@ -304,15 +308,31 @@ export function VoiceSettings() {
 
     const updateProvider = (id: string, providerOption: string) => {
         const current = configs.find(c => c.id === id);
+        setFetchedVoices(prev => ({ ...prev, [id]: [] }));
+        setFetchError(prev => ({ ...prev, [id]: "" }));
+        setFishVoicePages(prev => ({ ...prev, [id]: 0 }));
+        setFishVoicesHasMore(prev => ({ ...prev, [id]: false }));
         if (providerOption === "OpenAI") {
             updateConfig(id, {
                 provider: "OpenAI",
                 baseUrl: "https://api.openai.com/v1",
                 model: "tts-1",
                 defaultVoice: "alloy",
+                enableSTT: true,
             });
             setManualModelIds(prev => ({ ...prev, [id]: true }));
             setManualVoiceIds(prev => ({ ...prev, [id]: false }));
+            return;
+        }
+        if (providerOption === "FishAudio") {
+            updateConfig(id, {
+                provider: "FishAudio",
+                baseUrl: "https://api.fish.audio",
+                model: "s2.1-pro-free",
+                defaultVoice: "",
+                enableSTT: false,
+            });
+            setManualVoiceIds(prev => ({ ...prev, [id]: true }));
             return;
         }
         const wasMinimax = current?.provider === "Minimax";
@@ -322,6 +342,7 @@ export function VoiceSettings() {
             model: wasMinimax ? (current?.model || "speech-2.8-turbo") : "speech-2.8-turbo",
             defaultVoice: wasMinimax ? (current?.defaultVoice || "male-qn-qingse") : "male-qn-qingse",
             speechSpeed: wasMinimax ? (current?.speechSpeed ?? DEFAULT_SPEECH_SPEED) : DEFAULT_SPEECH_SPEED,
+            enableSTT: true,
         });
         if (!wasMinimax) {
             setManualModelIds(prev => ({ ...prev, [id]: false }));
@@ -469,12 +490,28 @@ export function VoiceSettings() {
         }
     };
 
-    const fetchVoices = async (config: VoiceApiConfig) => {
+    const fetchVoices = async (config: VoiceApiConfig, append = false) => {
         setIsFetching(prev => ({ ...prev, [config.id]: true }));
         setFetchError(prev => ({ ...prev, [config.id]: "" }));
 
         try {
-            if (config.provider === "Minimax") {
+            if (config.provider === "FishAudio") {
+                if (!config.apiKey.trim()) throw new Error("请先填写 Fish Audio API Key");
+                const pageNumber = append ? (fishVoicePages[config.id] || 1) + 1 : 1;
+                const response = await fetch("/api/voice/fish-voices", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ apiKey: config.apiKey, pageNumber }),
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.message || `声音库同步失败 (${response.status})`);
+                const latest = loadVoiceConfigs().find(item => item.id === config.id);
+                if (latest?.provider !== "FishAudio" || latest.apiKey.trim() !== config.apiKey.trim()) return;
+                const voices = Array.isArray(data.voices) ? data.voices as VoiceOption[] : [];
+                setFetchedVoices(prev => ({ ...prev, [config.id]: uniqueOptions([...(append ? prev[config.id] || [] : []), ...voices]) }));
+                setFishVoicePages(prev => ({ ...prev, [config.id]: pageNumber }));
+                setFishVoicesHasMore(prev => ({ ...prev, [config.id]: data.hasMore === true }));
+            } else if (config.provider === "Minimax") {
                 if (!config.apiKey.trim()) {
                     setFetchedVoices(prev => ({ ...prev, [config.id]: config.customVoices || [] }));
                     setFetchError(prev => ({ ...prev, [config.id]: "填写 API Key 后可同步账户已克隆音色" }));
@@ -505,7 +542,7 @@ export function VoiceSettings() {
         } catch (error: unknown) {
             const msg = error instanceof Error ? error.message : String(error);
             setFetchError(prev => ({ ...prev, [config.id]: msg }));
-            setFetchedVoices(prev => ({ ...prev, [config.id]: [] }));
+            if (!append) setFetchedVoices(prev => ({ ...prev, [config.id]: [] }));
         } finally {
             setIsFetching(prev => ({ ...prev, [config.id]: false }));
         }
@@ -673,7 +710,14 @@ export function VoiceSettings() {
                                             <Input
                                                 type="password"
                                                 value={config.apiKey}
-                                                onChange={(e) => updateConfig(config.id, { apiKey: e.target.value })}
+                                                onChange={(e) => {
+                                                    updateConfig(config.id, { apiKey: e.target.value });
+                                                    if (config.provider === "FishAudio") {
+                                                        setFetchedVoices(prev => ({ ...prev, [config.id]: [] }));
+                                                        setFishVoicePages(prev => ({ ...prev, [config.id]: 0 }));
+                                                        setFishVoicesHasMore(prev => ({ ...prev, [config.id]: false }));
+                                                    }
+                                                }}
                                                 placeholder="输入密钥..."
                                             />
                                         </div>
@@ -738,6 +782,19 @@ export function VoiceSettings() {
                                                     <span className="menu-desc ml-1">通话「按住说话」用它把录音转成文字（非 iOS 设备生效），走同一个接口地址与密钥</span>
                                                 </div>
                                             </>
+                                        )}
+
+                                        {config.provider === "FishAudio" && (
+                                            <div className="flex flex-col gap-1">
+                                                <label className="menu-desc ml-1">语音模型 (TTS Model)</label>
+                                                <Input
+                                                    type="text"
+                                                    value={config.model || ""}
+                                                    onChange={(e) => updateConfig(config.id, { model: e.target.value })}
+                                                    placeholder="s2.1-pro-free"
+                                                />
+                                                <span className="menu-desc ml-1">默认 s2.1-pro-free；若 Fish Audio 停用旧模型，可改填 s3-pro-free。</span>
+                                            </div>
                                         )}
 
                                         {config.provider === "Minimax" && (
@@ -842,10 +899,18 @@ export function VoiceSettings() {
                                         )}
 
                                         <div className="flex flex-col gap-1">
-                                            <label className="menu-desc ml-1">默认音色 (Default Voice) 或 自定义 Voice ID</label>
+                                            <label className="menu-desc ml-1">{config.provider === "FishAudio" ? "声音 ID (reference_id)" : "默认音色 (Default Voice) 或 自定义 Voice ID"}</label>
                                             <div className="flex flex-col gap-2">
                                                 <div className="flex gap-2">
-                                                    {manualVoiceIds[config.id] ? (
+                                                    {config.provider === "FishAudio" ? (
+                                                        <Input
+                                                            type="text"
+                                                            value={config.defaultVoice || ""}
+                                                            onChange={(e) => updateConfig(config.id, { defaultVoice: e.target.value.trim() })}
+                                                            placeholder="粘贴声音 ID；留空使用默认声音"
+                                                            className="flex-1"
+                                                        />
+                                                    ) : manualVoiceIds[config.id] ? (
                                                         <>
                                                             <Input
                                                                 type="text"
@@ -896,6 +961,20 @@ export function VoiceSettings() {
                                                     </button>
                                                 </div>
 
+                                                {config.provider === "FishAudio" && !!fetchedVoices[config.id]?.length && (
+                                                    <select
+                                                        className="ui-select w-full"
+                                                        value={fetchedVoices[config.id].some(voice => voice.id === config.defaultVoice) ? config.defaultVoice : ""}
+                                                        onChange={(event) => { if (event.target.value) updateConfig(config.id, { defaultVoice: event.target.value }); }}
+                                                        aria-label="从当前密钥的声音库选择"
+                                                    >
+                                                        <option value="">从我的声音库选择…</option>
+                                                        {fetchedVoices[config.id].map(voice => (
+                                                            <option key={voice.id} value={voice.id}>{voice.name} · {voice.id.slice(0, 8)}</option>
+                                                        ))}
+                                                    </select>
+                                                )}
+
                                                 <div className="flex gap-2 mt-0.5">
                                                     <button
                                                         onClick={() => fetchVoices(config)}
@@ -903,7 +982,7 @@ export function VoiceSettings() {
                                                         className="ui-btn ui-btn ui-btn-soft-action w-full"
                                                     >
                                                         <RefreshCw size={16} className={isFetching[config.id] ? "animate-spin" : ""} />
-                                                        {isFetching[config.id] ? "同步中..." : config.provider === "Minimax" ? "同步音色列表" : "显示默认音色"}
+                                                        {isFetching[config.id] ? "同步中..." : config.provider === "Minimax" ? "同步音色列表" : config.provider === "FishAudio" ? "拉取本 Key 的声音库" : "显示默认音色"}
                                                     </button>
                                                     {config.provider === "Minimax" && (
                                                         <button
@@ -916,6 +995,12 @@ export function VoiceSettings() {
                                                         </button>
                                                     )}
                                                 </div>
+
+                                                {config.provider === "FishAudio" && fishVoicesHasMore[config.id] && (
+                                                    <button type="button" onClick={() => fetchVoices(config, true)} disabled={isFetching[config.id]} className="ui-btn ui-btn-soft-action w-full">
+                                                        {isFetching[config.id] ? "加载中..." : "加载更多声音"}
+                                                    </button>
+                                                )}
 
                                                 {fetchError[config.id] && (
                                                     <Alert variant="danger">

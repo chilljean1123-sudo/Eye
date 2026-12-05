@@ -2,62 +2,64 @@
 // High-level memory orchestration: retrieve long-term memories for prompt injection.
 
 import type { MemoryConfig, MemoryEntry } from "./memory-types";
-import { loadMemoryEntriesByType } from "./memory-storage";
+import { loadMemoryEntriesByType, saveMemoryEntry } from "./memory-storage";
 import { resolveAuxiliaryApiConfig } from "./settings-storage";
-import { generateEmbedding, resolveEmbeddingModel, cosineSimilarity } from "./memory-embedding";
+import { generateEmbedding, resolveEmbeddingModel, cosineSimilarity, keywordSearch } from "./memory-embedding";
 import { estimateTokens } from "./token-counter";
 
-/**
- * Retrieve relevant long-term memories for prompt injection.
- * Strategy:
- *   1. Total tokens <= longTermTokenBudget → return all
- *   2. Over budget + embedding API configured → vector-rank, fill until budget
- *   3. Over budget + no embedding → time-sorted (newest first), fill until budget
- * Embedding API is resolved from auxiliary binding (global, not per-character).
- */
+const LONG_TERM_RECALL_LIMIT = 12;
+const failedEmbeddingUntil = new Map<string, number>();
+
+/** 每轮按主题召回，最近两条兜底；已绑定向量模型时补齐旧记忆的向量。 */
 export async function retrieveMemoriesForPrompt(
     characterId: string,
     currentContext: string,
     config: MemoryConfig
 ): Promise<MemoryEntry[]> {
     const longTermEntries = await loadMemoryEntriesByType(characterId, "long_term");
-    if (longTermEntries.length === 0 || !currentContext.trim()) return [];
+    if (longTermEntries.length === 0 || config.longTermTokenBudget <= 0) return [];
 
-    const budget = config.longTermTokenBudget;
-
-    // Calculate total tokens for all entries
-    let totalTokens = 0;
-    for (const entry of longTermEntries) {
-        totalTokens += estimateTokens(entry.content) + 4;
-    }
-
-    // Strategy 1: all fit within budget → return all
-    if (totalTokens <= budget) {
-        return longTermEntries;
-    }
-
-    // Strategy 2: vector recall enabled + embedding API configured → vector search, fill by relevance
+    const query = currentContext.slice(-1600).trim();
+    const newest = [...longTermEntries].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const vectorRanked: MemoryEntry[] = [];
     const embeddingApiConfig = config.vectorRecallEnabled ? resolveAuxiliaryApiConfig("embeddingApiConfigId") : null;
-    if (embeddingApiConfig && resolveEmbeddingModel(embeddingApiConfig)) {
-        const queryEmbedding = await generateEmbedding(currentContext, embeddingApiConfig);
+    const model = embeddingApiConfig && resolveEmbeddingModel(embeddingApiConfig);
+    const embeddingKey = embeddingApiConfig && model ? `${embeddingApiConfig.id}:${model}` : "";
+    if (query && embeddingApiConfig && model && Date.now() >= (failedEmbeddingUntil.get(embeddingKey) ?? 0)) {
+        const queryEmbedding = await generateEmbedding(query, embeddingApiConfig);
         if (queryEmbedding) {
-            const withEmbeddings = longTermEntries.filter(m => m.embedding && m.embedding.length > 0);
-            if (withEmbeddings.length > 0) {
-                const scored = withEmbeddings.map(entry => ({
-                    entry,
-                    score: cosineSimilarity(queryEmbedding, entry.embedding!),
-                }));
-                scored.sort((a, b) => b.score - a.score);
-                return fillByBudget(scored.map(s => s.entry), budget);
-            }
+            // 老记忆没有向量时渐进补齐，每轮最多两条，避免一次请求打爆 API。
+            const missing = newest.filter(entry => !entry.embedding?.length).slice(0, 2);
+            await Promise.all(missing.map(async entry => {
+                const tags = Array.isArray(entry.metadata?.tags) ? entry.metadata.tags.join(" ") : "";
+                const embedding = await generateEmbedding(`${entry.content} ${tags}`, embeddingApiConfig);
+                if (!embedding) return;
+                entry.embedding = embedding;
+                try { await saveMemoryEntry(entry); } catch (err) { console.warn("[MemoryRecall] Embedding save failed:", err); }
+            }));
+            vectorRanked.push(...longTermEntries
+                .filter(entry => entry.embedding?.length === queryEmbedding.length)
+                .map(entry => ({ entry, score: cosineSimilarity(queryEmbedding, entry.embedding!) }))
+                .sort((a, b) => b.score - a.score)
+                .map(item => item.entry));
+        } else {
+            failedEmbeddingUntil.set(embeddingKey, Date.now() + 5 * 60_000);
         }
     }
 
-    // Strategy 3: no embedding support → newest first, fill by budget
-    const sorted = [...longTermEntries].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
-    return fillByBudget(sorted, budget);
+    const keywordRanked = query ? keywordSearch(query, longTermEntries, LONG_TERM_RECALL_LIMIT).map(item => item.entry) : [];
+    const candidates = [
+        ...newest.slice(0, 2),
+        ...vectorRanked.slice(0, LONG_TERM_RECALL_LIMIT),
+        ...keywordRanked,
+        ...newest,
+    ];
+    const seen = new Set<string>();
+    return fillByBudget(candidates.filter(entry => {
+        if (seen.has(entry.id)) return false;
+        seen.add(entry.id);
+        return true;
+    }), config.longTermTokenBudget, LONG_TERM_RECALL_LIMIT);
 }
 
 export async function retrieveCoreMemoriesForPrompt(
@@ -80,12 +82,13 @@ export async function retrieveCoreMemoriesForPrompt(
 }
 
 /** Pick entries in order until token budget is exhausted. */
-function fillByBudget(entries: MemoryEntry[], budget: number): MemoryEntry[] {
+function fillByBudget(entries: MemoryEntry[], budget: number, limit = Infinity): MemoryEntry[] {
     const result: MemoryEntry[] = [];
     let used = 0;
     for (const entry of entries) {
         const tokens = estimateTokens(entry.content) + 4;
-        if (used + tokens > budget) break;
+        if (result.length >= limit) break;
+        if (used + tokens > budget) continue;
         result.push(entry);
         used += tokens;
     }

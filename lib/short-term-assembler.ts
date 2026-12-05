@@ -105,6 +105,21 @@ export type UnifiedRecentItem =
         historyIndex: number;
     };
 
+/** 保留当前私聊最近 20 次用户发言及其间所有角色回复；多气泡回复不按气泡数截断。 */
+export function selectRecentChatTurns(history: ChatMessage[], maxUserTurns = 20): ChatMessage[] {
+    let seenUserTurns = 0;
+    let start = 0;
+    for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].role !== "user") continue;
+        seenUserTurns++;
+        if (seenUserTurns === maxUserTurns) {
+            start = i;
+            break;
+        }
+    }
+    return history.slice(start);
+}
+
 function isPromptHiddenChatMessage(
     msg: Pick<ChatMessage, "mediaType" | "nativeToolResult" | "nativeToolCalls">,
     options?: { includeNativeToolHistory?: boolean },
@@ -953,7 +968,9 @@ export function prepareShortTermContext(
     const wbActivationContext = timeline.slice(-10).map(e => e.content).join("\n");
     const budget = memConfig.shortTermTokenBudget;
     const currentTag = getFeatureTag(appId);
-    const history = options?.history ?? [];
+    const history = appId === "chat"
+        ? selectRecentChatTurns(options?.history ?? [])
+        : options?.history ?? [];
     const characterName = loadCharacters().find(c => c.id === characterId)?.name ?? "角色";
     const wrapsCurrentHistory = appId === "chat" || appId === "group_chat" || appId === "story" || appId === "vn" || appId === "adventure";
     const skipDirectChatEntries = appId === "chat" && !options?.includeDirectChatEntries;

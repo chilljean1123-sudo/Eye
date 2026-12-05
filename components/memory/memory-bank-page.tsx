@@ -20,6 +20,7 @@ import {
     getMemoryCountByType,
     getLastSummarizedTimestamp,
     getLastCoreSummarizedTimestamp,
+    getAutoSummaryStatus,
 } from "@/lib/memory-storage";
 import { hydrateChatStorage } from "@/lib/chat-storage";
 import { loadNativeTimeline, type NativeTimelineEntry } from "@/lib/short-term-assembler";
@@ -96,6 +97,7 @@ type MemoryEditorState = {
     type: MemoryEntry["type"];
     entry?: MemoryEntry;
     content: string;
+    tags: string;
 };
 
 const memorySettingsIconStyle = (color: string): CSSProperties => ({
@@ -488,12 +490,15 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
 
     const openCreateMemoryEditor = (type: MemoryEntry["type"]) => {
         setEntryMenuId(null);
-        setMemoryEditor({ type, content: "" });
+        setMemoryEditor({ type, content: "", tags: "" });
     };
 
     const openEditMemoryEditor = (entry: MemoryEntry) => {
         setEntryMenuId(null);
-        setMemoryEditor({ type: entry.type, entry, content: entry.content });
+        setMemoryEditor({
+            type: entry.type, entry, content: entry.content,
+            tags: Array.isArray(entry.metadata?.tags) ? entry.metadata.tags.join("、") : "",
+        });
     };
 
     const handleSaveManualMemory = async () => {
@@ -513,9 +518,13 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
             const now = new Date().toISOString();
             const type = memoryEditor.type;
             const source = memoryEditor.entry;
-            const contentChanged = !source || source.content.trim() !== content;
+            const tags = type === "long_term"
+                ? [...new Set(memoryEditor.tags.split(/[、，,;；\n]/u).map(tag => tag.trim().replace(/^#/, "")).filter(Boolean))].slice(0, 6)
+                : [];
+            const oldTags = Array.isArray(source?.metadata?.tags) ? source.metadata.tags.join("、") : "";
+            const contentChanged = !source || source.content.trim() !== content || oldTags !== tags.join("、");
             const embedding = type === "long_term"
-                ? (contentChanged ? await maybeBuildManualMemoryEmbedding(type, content) : source?.embedding)
+                ? (contentChanged ? await maybeBuildManualMemoryEmbedding(type, `${content} ${tags.join(" ")}`) : source?.embedding)
                 : undefined;
             const entry: MemoryEntry = source
                 ? {
@@ -525,6 +534,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                     updatedAt: now,
                     metadata: {
                         ...(source.metadata ?? {}),
+                        ...(type === "long_term" ? { tags } : {}),
                         origin: isManualMemoryEntry(source) ? "user_manual" : "user_edited",
                         editedByUser: true,
                     },
@@ -541,6 +551,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                     updatedAt: now,
                     metadata: {
                         origin: "user_manual",
+                        ...(type === "long_term" ? { tags } : {}),
                     },
                 };
 
@@ -658,6 +669,11 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                                         : entry.content
                                 }
                             </div>
+                            {Array.isArray(entry.metadata?.tags) && entry.metadata.tags.length > 0 && (
+                                <div className="ts-11 text-secondary mt-2">
+                                    {entry.metadata.tags.filter((tag): tag is string => typeof tag === "string").map(tag => `#${tag}`).join("  ")}
+                                </div>
+                            )}
                         </div>
                     ))
                 )}
@@ -701,7 +717,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                         renderMemoryEntries("core", coreEntries, "暂无核心记忆。长期记忆累计到设定条数后会自动提炼，也可以手动新增。")
                     ) : (
                         /* ── Long-term: Summarized Memories ── */
-                        renderMemoryEntries("long_term", longTermEntries, "暂无长期记忆。点击设置页的手动总结，或直接新增一条记忆。")
+                        renderMemoryEntries("long_term", longTermEntries, "暂无长期记忆。聊天累计到总结间隔后会自动整理，也可以手动总结。")
                     )}
                     </MemoryDetailBoundary>
                 </div>
@@ -766,6 +782,15 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                                         disabled={savingMemory}
                                         onChange={event => setMemoryEditor(prev => prev ? { ...prev, content: event.target.value } : prev)}
                                     />
+                                    {!isCore && (
+                                        <input
+                                            className="ui-input"
+                                            value={memoryEditor.tags}
+                                            placeholder="检索标签，用顿号分隔（最多 6 个）"
+                                            disabled={savingMemory}
+                                            onChange={event => setMemoryEditor(prev => prev ? { ...prev, tags: event.target.value } : prev)}
+                                        />
+                                    )}
                                     <div className={`mem-edit-footer ${overLimit ? "is-over-limit" : ""}`}>
                                         <span>{isCore ? "CORE" : "LONG TERM"}</span>
                                         <span>{contentLength}/{MANUAL_MEMORY_CONTENT_LIMIT}</span>
@@ -826,6 +851,9 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
         const isDefault = (config.summarizationPrompt ?? DEFAULT_SUMMARIZATION_PROMPT) === DEFAULT_SUMMARIZATION_PROMPT;
         const isCoreModified = currentCorePrompt !== (config.coreMemoryPrompt ?? DEFAULT_CORE_MEMORY_PROMPT);
         const isCoreDefault = (config.coreMemoryPrompt ?? DEFAULT_CORE_MEMORY_PROMPT) === DEFAULT_CORE_MEMORY_PROMPT;
+        const autoSummaryStatus = selectedCharId ? getAutoSummaryStatus(selectedCharId) : null;
+        const embeddingConfig = resolveAuxiliaryApiConfig("embeddingApiConfigId");
+        const embeddingModel = embeddingConfig ? resolveEmbeddingModel(embeddingConfig) : null;
 
         return (
             <div className="page-menu memory-settings-menu">
@@ -958,6 +986,16 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
 
                 {/* Feature toggles */}
                 <p className="menu-group-desc mx-2">自动化</p>
+                {autoSummaryStatus && (
+                    <p className="menu-group-desc mx-2">
+                        {autoSummaryStatus.error
+                            ? `上次自动总结失败：${autoSummaryStatus.error}`
+                            : "上次自动总结已完成"}
+                    </p>
+                )}
+                {config.vectorRecallEnabled && (!embeddingModel || !embeddingConfig?.apiKey) && (
+                    <p className="menu-group-desc mx-2">当前没有可用的向量 API，长期记忆会按关键词和标签召回。</p>
+                )}
                 <div className="menu-group">
                     <div className="menu-item">
                         <MemorySettingsIcon icon={Clock} color={BINDING_ACCENTS.memory} />
@@ -991,7 +1029,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                         <MemorySettingsIcon icon={Search} color={BINDING_ACCENTS.embedding} />
                         <div className="menu-label-group">
                             <span className="menu-label">向量召回</span>
-                            <span className="menu-desc">长期记忆超出预算时，通过 embedding 按相关性检索</span>
+                            <span className="menu-desc">每轮按相关性召回长期记忆；已配置向量模型时逐步补齐旧记忆向量</span>
                         </div>
                         <div className="menu-right">
                             <Toggle checked={config.vectorRecallEnabled ?? true} onChange={(v) => {
@@ -1010,7 +1048,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                         icon={Users}
                         color={BINDING_ACCENTS.voice}
                         label="短期记忆+最近上下文"
-                        desc="聊天历史、朋友圈、群聊与跨应用近期事件截断量"
+                        desc="最多最近 20 轮私聊、朋友圈、群聊与跨应用近期事件共用的截断量"
                         value={config.shortTermTokenBudget}
                         min={MEMORY_TOKEN_BUDGET_MIN.shortTermTokenBudget}
                         max={MEMORY_TOKEN_BUDGET_MAX}
@@ -1048,7 +1086,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                         icon={Clock}
                         color={BINDING_ACCENTS.api}
                         label="总结间隔"
-                        desc="每 N 条事件自动触发总结"
+                        desc="每 N 条新事件自动总结（默认 40 条，约 20 轮对话）"
                         value={config.summarizationEventInterval ?? 50}
                         min={10}
                         max={200}

@@ -1084,6 +1084,18 @@ export function resolveAuxiliaryApiConfig(
     return null;
 }
 
+/** 记忆总结优先用专用绑定；未绑定时沿用该角色实际聊天 API。 */
+export function resolveMemorySummaryApiConfig(characterId: string): ApiConfig | null {
+    const bindings = loadBindingConfig();
+    const apiConfigs = loadApiConfigs();
+    if (bindings.memorySummaryApiConfigId) {
+        const dedicated = apiConfigs.find(c => c.id === bindings.memorySummaryApiConfigId);
+        if (dedicated) return dedicated;
+    }
+    const chatApiId = resolveBinding(bindings, characterId, "chat").apiConfigId;
+    return apiConfigs.find(c => c.id === chatApiId) ?? resolveAuxiliaryApiConfig("memorySummaryApiConfigId");
+}
+
 // --- Migration from legacy CharacterSettingsOverride ---
 
 type LegacyOverride = {

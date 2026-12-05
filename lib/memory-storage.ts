@@ -13,6 +13,7 @@ const DB_VERSION = 3;
 const STORE_NAME = "memories";
 
 const CONFIG_KEY = "ai_phone_memory_config_v1";
+const CONFIG_INTERVAL_MIGRATED_KEY = "ai_phone_memory_interval_v2";
 
 function hasBrowserApi(): boolean {
     return typeof window !== "undefined" && typeof indexedDB !== "undefined";
@@ -56,7 +57,7 @@ function runRequest<T>(req: IDBRequest<T>): Promise<T> {
 
 export async function saveMemoryEntry(entry: MemoryEntry): Promise<void> {
     const db = await openDb();
-    if (!db) return;
+    if (!db) throw new Error("记忆数据库不可用，未保存记忆");
     try {
         const tx = db.transaction(STORE_NAME, "readwrite");
         tx.objectStore(STORE_NAME).put(entry);
@@ -180,7 +181,14 @@ export function loadMemoryConfig(): MemoryConfig {
     try {
         const raw = kvGet(CONFIG_KEY);
         if (!raw) return { ...DEFAULT_MEMORY_CONFIG };
-        return { ...DEFAULT_MEMORY_CONFIG, ...JSON.parse(raw) };
+        const stored = JSON.parse(raw) as Partial<MemoryConfig>;
+        // 旧默认值 80 条过久；仅第一次读取旧配置时改为 40 条，后续用户修改照常保留。
+        if (!kvGet(CONFIG_INTERVAL_MIGRATED_KEY)) {
+            if (stored.summarizationEventInterval === 80) stored.summarizationEventInterval = 40;
+            kvSet(CONFIG_INTERVAL_MIGRATED_KEY, "1");
+            kvSet(CONFIG_KEY, JSON.stringify(stored));
+        }
+        return { ...DEFAULT_MEMORY_CONFIG, ...stored };
     } catch {
         return { ...DEFAULT_MEMORY_CONFIG };
     }
@@ -197,11 +205,14 @@ const EVENT_COUNTER_PREFIX = "ai_phone_mem_evt_count_";
 const LAST_SUMMARY_TS_PREFIX = "ai_phone_mem_last_sum_";
 const CORE_COUNTER_PREFIX = "ai_phone_mem_core_count_";
 const LAST_CORE_SUMMARY_TS_PREFIX = "ai_phone_mem_last_core_sum_";
+const AUTO_SUMMARY_STATUS_PREFIX = "ai_phone_mem_auto_status_";
 registerKvMigration(CONFIG_KEY);
+registerKvMigration(CONFIG_INTERVAL_MIGRATED_KEY);
 registerDynamicPrefix(EVENT_COUNTER_PREFIX);
 registerDynamicPrefix(LAST_SUMMARY_TS_PREFIX);
 registerDynamicPrefix(CORE_COUNTER_PREFIX);
 registerDynamicPrefix(LAST_CORE_SUMMARY_TS_PREFIX);
+registerDynamicPrefix(AUTO_SUMMARY_STATUS_PREFIX);
 
 export function getEventCounter(characterId: string): number {
     if (typeof window === "undefined") return 0;
@@ -220,6 +231,24 @@ export function incrementEventCounter(characterId: string): number {
 export function resetEventCounter(characterId: string): void {
     if (typeof window === "undefined") return;
     kvSet(EVENT_COUNTER_PREFIX + characterId, "0");
+}
+
+export function setEventCounter(characterId: string, count: number): void {
+    if (typeof window === "undefined") return;
+    kvSet(EVENT_COUNTER_PREFIX + characterId, String(Math.max(0, Math.floor(count))));
+}
+
+export function getAutoSummaryStatus(characterId: string): { at: string; error?: string } | null {
+    if (typeof window === "undefined") return null;
+    try {
+        const raw = kvGet(AUTO_SUMMARY_STATUS_PREFIX + characterId);
+        return raw ? JSON.parse(raw) : null;
+    } catch { return null; }
+}
+
+export function setAutoSummaryStatus(characterId: string, error?: string): void {
+    if (typeof window === "undefined") return;
+    kvSet(AUTO_SUMMARY_STATUS_PREFIX + characterId, JSON.stringify({ at: new Date().toISOString(), ...(error ? { error } : {}) }));
 }
 
 export function getLastSummarizedTimestamp(characterId: string): string | null {

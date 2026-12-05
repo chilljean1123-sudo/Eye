@@ -143,7 +143,8 @@ export function keywordSearch(
     }
 
     const scored: MemorySearchResult[] = memories.map(entry => {
-        const entryTokens = extractTokens(entry.content);
+        const tags = Array.isArray(entry.metadata?.tags) ? entry.metadata.tags.filter((tag): tag is string => typeof tag === "string") : [];
+        const entryTokens = extractTokens(`${entry.content} ${tags.join(" ")}`);
         if (entryTokens.length === 0) return { entry, score: 0 };
         let matched = 0;
         for (const qt of queryTokens) {

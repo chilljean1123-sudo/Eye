@@ -213,8 +213,10 @@ export async function runSummarizationPipeline(
 
     // Enforce long-term limit
     const allLongTerm = await loadMemoryEntriesByType(characterId, "long_term");
-    if (allLongTerm.length > config.maxLongTermEntries) {
-        const excess = allLongTerm.slice(0, allLongTerm.length - config.maxLongTermEntries);
+    // 角色卡明确写下的过往属于设定，不随自动摘要的数量上限被清理。
+    const summarizedEntries = allLongTerm.filter(entry => entry.metadata?.origin !== "character_past");
+    if (summarizedEntries.length > config.maxLongTermEntries) {
+        const excess = summarizedEntries.slice(0, summarizedEntries.length - config.maxLongTermEntries);
         await deleteMemoryEntries(excess.map(e => e.id));
     }
 

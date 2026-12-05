@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Character } from "@/lib/character-types";
+import type { Character, CharacterPastEntry } from "@/lib/character-types";
+import { CharacterPastPage } from "@/components/character/character-past-page";
+import { syncCharacterPastMemory, deleteCharacterPastMemory, reconcileCharacterPastMemories } from "@/lib/character-past";
 import {
   createCharacter,
   exportCharacterAsJson,
@@ -38,7 +40,7 @@ import { loadMomentsConfig, saveMomentsConfig } from "@/lib/moments-storage";
 import type { CanvasBgItem } from "@/lib/character-types";
 import { PageShell } from "@/components/ui/page-shell";
 import { ConfirmDialog } from "@/components/ui/modal";
-import { AlertCircle, History } from "lucide-react";
+import { AlertCircle, History, Hourglass, ChevronRight } from "lucide-react";
 import {
   backupCharacterVersion,
   clearCharacterVersions,
@@ -280,6 +282,10 @@ export function PhoneCharacterApp({ onClose, onNotice }: PhoneCharacterAppProps)
             onStartCharPlacement={(char: Character) => setPendingPlacementChar(char)}
             onPlacementDone={(placed: Character) => {
               setPendingPlacementChar(null);
+              if (placed.past?.length) void reconcileCharacterPastMemories(placed).catch(error => {
+                console.error("[Character] past memory import failed:", error);
+                onNotice("角色已导入，但过往记忆索引写入失败");
+              });
               // 新建/导入的角色放进当前打开的卷宗（normalize 默认丢进默认世界）
               if (safeWorldId !== DEFAULT_CHARACTER_WORLD_ID) {
                 moveCharacterToWorld(placed.id, safeWorldId);
@@ -330,6 +336,26 @@ export function PhoneCharacterApp({ onClose, onNotice }: PhoneCharacterAppProps)
                 onNotice("点击画布放置角色");
               }
             }}
+            onSavePast={async (entry) => {
+              const existing = view.id ? characters.find(c => c.id === view.id) : null;
+              if (!existing) throw new Error("请先保存角色卡，再添加过往。");
+              const updated: Character = {
+                ...existing,
+                past: [...(existing.past ?? []).filter(item => item.id !== entry.id), entry],
+                updatedAt: new Date().toISOString(),
+              };
+              await syncCharacterPastMemory(updated, entry);
+              updateChars(characters.map(c => c.id === existing.id ? updated : c));
+              onNotice("过往已保存到角色记忆");
+            }}
+            onDeletePast={async (entry) => {
+              const existing = view.id ? characters.find(c => c.id === view.id) : null;
+              if (!existing) throw new Error("角色卡不存在。");
+              await deleteCharacterPastMemory(entry.id);
+              const updated = { ...existing, past: (existing.past ?? []).filter(item => item.id !== entry.id), updatedAt: new Date().toISOString() };
+              updateChars(characters.map(c => c.id === existing.id ? updated : c));
+              onNotice("已删除这段过往");
+            }}
             onRestoreVersion={(version) => {
               const existing = view.id ? characters.find((c) => c.id === view.id) : null;
               if (!existing) return;
@@ -341,6 +367,10 @@ export function PhoneCharacterApp({ onClose, onNotice }: PhoneCharacterAppProps)
                 updatedAt: new Date().toISOString(),
               };
               updateChars(characters.map((c) => (c.id === existing.id ? restored : c)));
+              void reconcileCharacterPastMemories(restored).catch(error => {
+                console.error("[Character] past memory reconciliation failed:", error);
+                onNotice("已切换版本，但过往记忆索引同步失败");
+              });
               setView({ type: "detail", id: existing.id, isEditing: false });
               onNotice(`已切换到 V${activeVersion}，未创建新版本`);
             }}
@@ -348,6 +378,8 @@ export function PhoneCharacterApp({ onClose, onNotice }: PhoneCharacterAppProps)
               const characterId = view.id;
               if (characterId) {
                 await removeCharacterChatReferences(characterId);
+                const deleting = characters.find(c => c.id === characterId);
+                if (deleting?.past?.length) await reconcileCharacterPastMemories({ ...deleting, past: [] });
                 clearCharacterVersions(characterId);
                 updateChars(characters.filter((c) => c.id !== characterId));
               }
@@ -1844,6 +1876,8 @@ function CharArchiveView({
   onEdit,
   onCancelEdit,
   onSave,
+  onSavePast,
+  onDeletePast,
   onRestoreVersion,
   onDelete,
   onExportJson,
@@ -1858,6 +1892,8 @@ function CharArchiveView({
   onEdit: () => void;
   onCancelEdit?: () => void;
   onSave?: (data: CharacterImportData, createVersion: boolean) => void;
+  onSavePast?: (entry: CharacterPastEntry) => Promise<void>;
+  onDeletePast?: (entry: CharacterPastEntry) => Promise<void>;
   onRestoreVersion?: (version: CharacterVersion) => void;
   onDelete: () => void | Promise<void>;
   onExportJson: () => void;
@@ -1870,6 +1906,7 @@ function CharArchiveView({
   const [showUnsavedConfirm, setShowUnsavedConfirm] = useState<"back" | "cancel" | null>(null);
   const [showSaveVersionConfirm, setShowSaveVersionConfirm] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
+  const [showPast, setShowPast] = useState(false);
   const [versions, setVersions] = useState<CharacterVersion[]>([]);
   const [restoreTarget, setRestoreTarget] = useState<CharacterVersion | null>(null);
   const [deleteVersionTarget, setDeleteVersionTarget] = useState<CharacterVersion | null>(null);
@@ -2542,6 +2579,15 @@ function CharArchiveView({
 
         </div>
 
+        {!dummy && (
+          <button type="button" className="char-past-archive-link" disabled={!isExisting}
+            onClick={() => setShowPast(true)}>
+            <span className="char-past-archive-icon"><Hourglass size={21} strokeWidth={1.5} /></span>
+            <span className="char-past-archive-copy"><strong>过往</strong><small>{isExisting ? `${(char.past ?? []).length} 段经历 · 时间线` : "保存角色卡后可写入"}</small></span>
+            <ChevronRight size={17} />
+          </button>
+        )}
+
         <div className="char-archive-actions">
           {!dummy && confirmDelete ? (
             <div className="char-confirm-row">
@@ -2583,6 +2629,10 @@ function CharArchiveView({
         {archiveFrame}
       </div>
     );
+  }
+
+  if (showPast && isExisting && onSavePast && onDeletePast) {
+    return <CharacterPastPage character={char} onBack={() => setShowPast(false)} onSave={onSavePast} onDelete={onDeletePast} />;
   }
 
   return (

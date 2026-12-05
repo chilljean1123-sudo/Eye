@@ -9,6 +9,7 @@ export type Character = {
   personality?: string;    // 角色性格
   timeZone?: string;       // IANA 时区，例如 America/New_York；空值表示跟随系统时间
   tags?: string[];
+  past?: CharacterPastEntry[]; // 角色自身的生平，所有用户身份共用
   createdAt: string;
   updatedAt: string;
 
@@ -22,6 +23,25 @@ export type Character = {
   polaroidImageX?: number;
   polaroidImageY?: number;
   polaroidImageZoom?: number;
+};
+
+export type CharacterPastEntry = {
+  id: string;
+  title: string;
+  timeLabel: string;
+  order: number;
+  summary: string;
+  category: "childhood" | "school" | "work" | "people" | "other";
+  disclosure: "spontaneous" | "asked" | "avoid";
+  perspective: "self" | "other";
+  witnessName?: string;
+  people: string[];
+  keywords: string[];
+  body: string;
+  imageUrl?: string;
+  remember: boolean;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type CanvasBgItem = {

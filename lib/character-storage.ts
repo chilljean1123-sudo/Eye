@@ -1,4 +1,4 @@
-import type { Character, CanvasBgItem } from "./character-types";
+import type { Character, CharacterPastEntry, CanvasBgItem } from "./character-types";
 import { normalizeTimeZone } from "./character-time";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 
@@ -64,6 +64,11 @@ export function loadCharacters(): Character[] {
         char.avatar = null;
         needsSave = true;
       }
+      if (char.past && !Array.isArray(char.past)) { delete char.past; needsSave = true; }
+      else if (char.past) {
+        const validPast = char.past.filter(isValidCharacterPastEntry);
+        if (validPast.length !== char.past.length) { char.past = validPast; needsSave = true; }
+      }
       return char as Character;
     });
 
@@ -121,13 +126,33 @@ function isValidCharacter(x: unknown): x is Character {
   );
 }
 
+function isValidCharacterPastEntry(value: unknown): value is CharacterPastEntry {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Partial<CharacterPastEntry>;
+  return typeof entry.id === "string" && typeof entry.title === "string"
+    && typeof entry.timeLabel === "string" && typeof entry.summary === "string"
+    && typeof entry.body === "string" && Number.isFinite(entry.order)
+    && ["childhood", "school", "work", "people", "other"].includes(entry.category ?? "")
+    && ["spontaneous", "asked", "avoid"].includes(entry.disclosure ?? "")
+    && ["self", "other"].includes(entry.perspective ?? "")
+    && Array.isArray(entry.people) && entry.people.every(item => typeof item === "string")
+    && Array.isArray(entry.keywords) && entry.keywords.every(item => typeof item === "string")
+    && (entry.witnessName === undefined || typeof entry.witnessName === "string")
+    && (entry.imageUrl === undefined || typeof entry.imageUrl === "string")
+    && typeof entry.createdAt === "string" && typeof entry.updatedAt === "string"
+    && typeof entry.remember === "boolean";
+}
+
 export function createCharacter(
   data: Omit<Character, "id" | "createdAt" | "updatedAt" | "wechatID"> & { wechatID?: string }
 ): Character {
   const now = new Date().toISOString();
+  const id = `char_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   return {
     ...data,
-    id: `char_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id,
+    // 导入同一份角色卡两次时，过往记忆的 ID 也必须各自独立。
+    past: data.past?.map((entry, index) => ({ ...entry, id: `past_${id}_${index}_${Math.random().toString(36).slice(2, 8)}` })),
     wechatID: data.wechatID || generateWechatID(),
     tags: data.tags || [],
     createdAt: now,
@@ -146,6 +171,7 @@ export function exportCharacterAsJson(char: Character): void {
     personality: char.personality || "",
     avatar: char.avatar ?? "none",
     tags: char.tags || [],
+    past: char.past || [],
     wechatID: char.wechatID || "",
     timeZone: char.timeZone || "",
     polaroidStyle: char.polaroidStyle ?? 0,
@@ -210,6 +236,7 @@ export function parseCharacterFromJson(
       avatar: validAvatar(src.avatar),
       personality: typeof src.personality === "string" && src.personality.trim() ? src.personality : undefined,
       tags: Array.isArray(src.tags) ? src.tags.map(String) : [],
+      past: Array.isArray(src.past) ? src.past.filter(isValidCharacterPastEntry) : [],
       wechatID: typeof src.wechatID === "string" && src.wechatID.trim() ? src.wechatID : undefined,
       timeZone: normalizeTimeZone(src.timeZone ?? src.timezone ?? src.time_zone),
       polaroidStyle,
@@ -430,6 +457,7 @@ export async function exportCharacterAsPng(char: Character): Promise<void> {
     name: char.name,
     description: char.persona,
     personality: char.personality || "",
+    past: char.past || [],
     avatar: "none",
     tags: char.tags || [],
     wechatID: char.wechatID || "",

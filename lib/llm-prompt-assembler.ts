@@ -17,6 +17,7 @@ import { formatCharacterRelationsForPrompt } from "./character-world-storage";
 import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeContext } from "./character-time";
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { buildGroupAdminBracketText } from "./group-admin";
+import { buildCharacterPastPrompt } from "./character-past";
 
 export type LLMMessageRole = "system" | "user" | "assistant" | "tool";
 export type LLMToolCallPayload = { id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string };
@@ -620,6 +621,14 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
     const periodCareContext = input.periodCareContext ?? "";
     const resolvedUserName = userIdentity?.name || userName;
     const blocks: PromptBlock[] = [];
+    const pastPrompt = buildCharacterPastPrompt(character, history.slice(-8).filter(message => message.role === "user").map(message => message.content).join("\n"));
+    if (pastPrompt) blocks.push({
+        text: pastPrompt,
+        role: "system",
+        depth: resolveBeforeHistoryDepth(history.length, input.unifiedRecentItems?.length),
+        order: 900_000,
+        marker: "characterPast",
+    });
     const timeAware = resolveTimeAware(input.timeAware);
     const promptTimeContext = input.timeContext ?? buildCharacterTimeContext(character.timeZone);
     const promptTimestampOptions = input.promptTimestampOptions
@@ -1936,7 +1945,8 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
             `当前该角色状态值：${formatStateValuesForPrompt(m.currentStateValues)}`,
             "</current_state>",
         ].join("\n");
-        const memberContent = postProcessTrim([stateSection, ...sections].filter(Boolean).join("\n\n")).trim();
+        const pastPrompt = buildCharacterPastPrompt(char, history.slice(-8).filter(message => message.role === "user").map(message => message.content).join("\n"));
+        const memberContent = postProcessTrim([stateSection, ...sections, pastPrompt].filter(Boolean).join("\n\n")).trim();
         if (memberContent) {
             blocks.push({
                 text: `<member name="${char.name}">\n${memberContent}\n</member>`,

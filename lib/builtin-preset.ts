@@ -27,6 +27,7 @@ export function createBuiltinPreset(): PresetConfig {
         openai_max_tokens: 0,
         openai_max_context: 100000,
         story_summary_tag: "summary",
+        pre_reply_reasoning_enabled: true,
 
         prompt_order: [
             // ── System prompt area (before chatHistory) ──

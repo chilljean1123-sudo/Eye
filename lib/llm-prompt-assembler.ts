@@ -18,6 +18,7 @@ import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeCon
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { buildGroupAdminBracketText } from "./group-admin";
 import { buildCharacterPastPrompt } from "./character-past";
+import { getPreReplyReasoningPrompt } from "./reasoning-prompt";
 
 export type LLMMessageRole = "system" | "user" | "assistant" | "tool";
 export type LLMToolCallPayload = { id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string };
@@ -621,6 +622,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
     const periodCareContext = input.periodCareContext ?? "";
     const resolvedUserName = userIdentity?.name || userName;
     const blocks: PromptBlock[] = [];
+    let postContextReasoning = "";
     const pastPrompt = buildCharacterPastPrompt(character, history.slice(-8).filter(message => message.role === "user").map(message => message.content).join("\n"));
     if (pastPrompt) blocks.push({
         text: pastPrompt,
@@ -734,6 +736,8 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         engine.cocreateChapterIndex = input.cocreateChapterIndex ?? "";
         engine.cocreateArchivedChapterContext = input.cocreateArchivedChapterContext ?? "";
         engine.cocreateWriterNotebook = input.cocreateWriterNotebook ?? "";
+        const reasoningPrompt = getPreReplyReasoningPrompt(preset, activeTags);
+        if (reasoningPrompt) postContextReasoning = postProcessTrim(engine.expand(reasoningPrompt)).trim();
 
         const userPersonaText = buildUserPersonaText(userIdentity, resolvedUserName);
         const processingOrder = buildProcessingOrder(preset!);
@@ -1046,6 +1050,15 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
             }
         });
     }
+
+    // This block is last even when the latest history message sits at depth 0.
+    if (postContextReasoning) blocks.push({
+        text: postContextReasoning,
+        role: "system",
+        depth: 0,
+        order: Number.MAX_SAFE_INTEGER,
+        marker: "发言前思考（后置）",
+    });
 
     // --- Sort: depth descending, then order ascending ---
     blocks.sort((a, b) => {
@@ -1757,6 +1770,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
     const activeTags = input.appTags ? [...input.appTags] : ["group_chat"];
     const resolvedUserName = userIdentity?.name || userName;
     const blocks: PromptBlock[] = [];
+    let groupPostContextReasoning = "";
     const timeAware = resolveTimeAware(input.timeAware);
     const groupTimeContext = input.timeContext
         ?? buildGroupTimeContext(members.map(member => ({
@@ -2018,6 +2032,8 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
         groupEngine.statusRegionFullExample = input.statusRegionFullExample ?? "";
         groupEngine.offlineBilingualInstruction = input.offlineBilingualInstruction ?? "";
         groupEngine.offlineSummaryTag = input.offlineSummaryTag ?? "summary";
+        const reasoningPrompt = getPreReplyReasoningPrompt(preset, activeTags);
+        if (reasoningPrompt) groupPostContextReasoning = postProcessTrim(groupEngine.expand(reasoningPrompt)).trim();
 
         let afterChatHistory = false;
         let afterOrderIdx = 0;
@@ -2216,6 +2232,14 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
             });
         });
     }
+
+    if (groupPostContextReasoning) blocks.push({
+        text: groupPostContextReasoning,
+        role: "system",
+        depth: 0,
+        order: Number.MAX_SAFE_INTEGER,
+        marker: "发言前思考（后置）",
+    });
 
     // Sort: depth descending, then order ascending
     blocks.sort((a, b) => {

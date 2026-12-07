@@ -31,6 +31,7 @@ import { BottomSheet, ConfirmDialog, TextExpandModal } from "@/components/ui/mod
 import { SwipeActionRow, useSwipeActions } from "@/components/ui/swipe-actions";
 import { notifyMascotPageContext } from "@/lib/mascot-events";
 import { useTouchSort } from "@/lib/use-touch-sort";
+import { DEFAULT_PRE_REPLY_REASONING_PROMPT } from "@/lib/reasoning-prompt";
 
 // ── Tag helpers for backward compat (tags[] > featureTag + followUpOnly) ──
 function getPromptTags(p: Prompt): string[] {
@@ -1471,6 +1472,40 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                                                 </div>
                                             )}
                                         </div>
+                                </div>
+
+                                {/* 固定在请求末尾：不受普通条目拖拽顺序影响。 */}
+                                <div className="ui-entry-card flex flex-col gap-3" style={{ cursor: "default" }}>
+                                    <div className="flex items-center justify-between gap-3">
+                                        <div className="min-w-0">
+                                            <h2 className="menu-label ts-16 font-semibold">思维链指令 · 发言前思考</h2>
+                                            <p className="menu-desc ts-12 mt-1">后置 · 聊天上下文之后 · 每轮发送</p>
+                                        </div>
+                                        <label className="ui-mini-toggle" onClick={event => event.stopPropagation()}>
+                                            <input
+                                                type="checkbox"
+                                                checked={preset.pre_reply_reasoning_enabled !== false}
+                                                onChange={event => updatePreset(preset.id, { pre_reply_reasoning_enabled: event.target.checked })}
+                                                aria-label="启用发言前思考"
+                                            />
+                                        </label>
+                                    </div>
+                                    <textarea
+                                        value={preset.pre_reply_reasoning_prompt ?? DEFAULT_PRE_REPLY_REASONING_PROMPT}
+                                        onChange={event => updatePreset(preset.id, { pre_reply_reasoning_prompt: event.target.value })}
+                                        placeholder="写下模型发言前需要核对的内容…"
+                                        rows={7}
+                                        className="ui-textarea resize-y"
+                                        disabled={preset.pre_reply_reasoning_enabled === false}
+                                    />
+                                    <div className="flex items-center justify-between gap-3">
+                                        <span className="menu-desc ts-11">适用于单聊、群聊和剧情；可用预设宏。原生思维链能否启用由模型和接口决定。</span>
+                                        <button
+                                            type="button"
+                                            className="ui-btn ui-btn-soft-action shrink-0 !px-3 !py-2 text-xs"
+                                            onClick={() => updatePreset(preset.id, { pre_reply_reasoning_prompt: DEFAULT_PRE_REPLY_REASONING_PROMPT })}
+                                        >恢复默认</button>
+                                    </div>
                                 </div>
 
                                 {/* Prompts Section */}

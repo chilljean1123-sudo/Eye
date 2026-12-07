@@ -315,6 +315,7 @@ export function createPreset(name: string): PresetConfig {
         openai_max_tokens: 0,
         openai_max_context: 100000,
         story_summary_tag: "summary",
+        pre_reply_reasoning_enabled: true,
         prompts: [],
         // 新建预设从第一天起就带上顺序表，避免出现「有条目但没有 order」的中间态
         prompt_order: [],
@@ -362,6 +363,8 @@ export function parsePresetFromJson(text: string, fallbackName: string = "导入
         if (typeof obj.scenario_format === "string") preset.scenario_format = obj.scenario_format;
         if (typeof obj.personality_format === "string") preset.personality_format = obj.personality_format;
         if (typeof obj.story_summary_tag === "string") preset.story_summary_tag = obj.story_summary_tag;
+        if (typeof obj.pre_reply_reasoning_enabled === "boolean") preset.pre_reply_reasoning_enabled = obj.pre_reply_reasoning_enabled;
+        if (typeof obj.pre_reply_reasoning_prompt === "string") preset.pre_reply_reasoning_prompt = obj.pre_reply_reasoning_prompt;
         // 思维链标签解析与剔除文本（导出走整对象展开，导入这里必须逐项接住，否则配置静默丢失）
         if (typeof obj.thinking_tag === "string") preset.thinking_tag = obj.thinking_tag;
         if (typeof obj.online_thinking_tag === "string") preset.online_thinking_tag = obj.online_thinking_tag;

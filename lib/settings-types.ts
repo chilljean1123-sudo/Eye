@@ -98,6 +98,9 @@ export type PresetConfig = SettingItemMeta & {
     scenario_format?: string;
     personality_format?: string;
     story_summary_tag?: string;
+    /** Sent after the conversation context, just before generation. Separate from parsing a model's native reasoning. */
+    pre_reply_reasoning_enabled?: boolean;
+    pre_reply_reasoning_prompt?: string;
     /** 线下/剧情模式的思维链标签名：从模型输出的 XML 里提取思考过程（默认 thinking，兼容 thought）。
      *  仅当 offline_thinking_enabled 开启时才启用标签解析；关闭时走模型原生 reasoning。 */
     thinking_tag?: string;

@@ -14,7 +14,6 @@ export default defineConfig({
     env: {
       ASSETS: bindings.assets(),
       NEXT_PUBLIC_SELF_HOSTED_MODE: bindings.text("true"),
-      SUPABASE_URL: bindings.text("https://wfmkzyhroqdwjslpapld.supabase.co"),
     },
   }),
 });

@@ -32,18 +32,6 @@ import { SwipeActionRow, useSwipeActions } from "@/components/ui/swipe-actions";
 import { notifyMascotPageContext } from "@/lib/mascot-events";
 import { useTouchSort } from "@/lib/use-touch-sort";
 import { DEFAULT_PRE_REPLY_REASONING_PROMPT } from "@/lib/reasoning-prompt";
-import { getNewPromptScope, getPresetSection, type PresetSection } from "@/lib/preset-sections";
-import { createBuiltinPreset } from "@/lib/builtin-preset";
-
-const FACTORY_PROMPT_IDS = new Set(createBuiltinPreset().prompts.map(prompt => prompt.identifier));
-const MAIN_PRESET_SECTIONS: Array<{ id: Exclude<PresetSection, `app:${string}`>; label: string }> = [
-    { id: "online", label: "线上私聊" },
-    { id: "offline", label: "线下" },
-    { id: "phone", label: "电话" },
-    { id: "video", label: "视频" },
-    { id: "group", label: "群聊" },
-    { id: "shared", label: "共用资料" },
-];
 
 // ── Tag helpers for backward compat (tags[] > featureTag + followUpOnly) ──
 function getPromptTags(p: Prompt): string[] {
@@ -195,9 +183,8 @@ function buildPromptRenderItems(
     filterMode: AppFilterMode,
     filterTags: Set<string>,
     expandedGroups: Set<string>,
-    visiblePrompts?: Prompt[],
 ): PromptRenderItem[] {
-    const allPrompts = visiblePrompts ?? buildDisplayedPrompts(preset);
+    const allPrompts = buildDisplayedPrompts(preset);
     const matchesFilter = (prompt: Prompt) => matchesSelectedAppTags(prompt, filterTags);
     const hasFilter = filterTags.size > 0;
 
@@ -355,9 +342,6 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
     const [appFilterMode, setAppFilterMode] = useState<AppFilterMode>("highlight");
     const [appFilterTags, setAppFilterTags] = useState<Set<string>>(new Set()); // 选中的大类 tag 集合（可多选）
     const [expandedCollapseGroups, setExpandedCollapseGroups] = useState<Set<string>>(new Set()); // 已展开的折叠组 key
-    const [presetSection, setPresetSection] = useState<PresetSection>("online");
-    const [selectedAppSection, setSelectedAppSection] = useState<string>("");
-    const [showSystemEntries, setShowSystemEntries] = useState(false);
 
     const toggleFilterTag = useCallback((tag: string) => {
         setAppFilterTags(prev => {
@@ -405,45 +389,11 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
         () => presets.find(preset => preset.id === editingId) ?? null,
         [editingId, presets],
     );
-    const sectionEntries = useMemo(() => {
-        if (!activePreset) return new Map<PresetSection, Prompt[]>();
-        const sections = new Map<PresetSection, Prompt[]>();
-        for (const prompt of buildDisplayedPrompts(activePreset)) {
-            const section = getPresetSection(prompt, tagGroups);
-            sections.set(section, [...(sections.get(section) ?? []), prompt]);
-        }
-        return sections;
-    }, [activePreset, tagGroups]);
-    const appSections = useMemo(() => Array.from(new Set<`app:${string}`>([
-        ...tagGroups
-            .filter(group => !["universal", "chat", "group_chat"].includes(group.id))
-            .map(group => `app:${group.id}` as const),
-        ...[...sectionEntries.keys()].filter((id): id is `app:${string}` => id.startsWith("app:")),
-    ])), [sectionEntries, tagGroups]);
-    const activeSection: PresetSection = presetSection.startsWith("app:")
-        ? (appSections.includes(`app:${selectedAppSection}`) ? `app:${selectedAppSection}` : appSections[0] ?? "online")
-        : presetSection;
-    const existingAppScope = activeSection.startsWith("app:") && !tagGroups.some(group => `app:${group.id}` === activeSection)
-        ? sectionEntries.get(activeSection)?.find(prompt => !prompt.marker)
-        : undefined;
-    const newPromptTags = existingAppScope ? getPromptTags(existingAppScope) : getNewPromptScope(activeSection, tagGroups);
-    const currentSectionEntries = sectionEntries.get(activeSection) ?? [];
-    const currentSystemEntries = activePreset?.builtIn
-        ? currentSectionEntries.filter(prompt => !prompt.marker && FACTORY_PROMPT_IDS.has(prompt.identifier))
-        : [];
-    const visibleSectionEntries = currentSectionEntries.filter(prompt =>
-        showSystemEntries || prompt.marker || !activePreset?.builtIn || !FACTORY_PROMPT_IDS.has(prompt.identifier),
-    );
-    const broadCustomEntries = (sectionEntries.get("shared") ?? []).filter(prompt => {
-        if (prompt.marker || (activePreset?.builtIn && FACTORY_PROMPT_IDS.has(prompt.identifier))) return false;
-        const tags = getPromptTags(prompt);
-        return tags.length === 0 || (tags.length === 1 && tags[0] === "chat");
-    });
     const promptRenderItems = useMemo(
         () => activePreset
-            ? buildPromptRenderItems(activePreset, tagGroups, appFilterMode, appFilterTags, expandedCollapseGroups, visibleSectionEntries)
+            ? buildPromptRenderItems(activePreset, tagGroups, appFilterMode, appFilterTags, expandedCollapseGroups)
             : [],
-        [activePreset, appFilterMode, appFilterTags, expandedCollapseGroups, tagGroups, visibleSectionEntries],
+        [activePreset, appFilterMode, appFilterTags, expandedCollapseGroups, tagGroups],
     );
     const visiblePromptIds = useMemo(
         () => new Set(
@@ -965,7 +915,6 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
             content: "",
             injection_depth: 0,
             enabled: true,
-            tags: newPromptTags.length ? newPromptTags : undefined,
         };
         // 与渲染一致的显示顺序（去重后的 prompt_order + 孤儿条目）
         const displayed = buildDisplayedPrompts(preset);
@@ -1026,7 +975,6 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
             content: "",
             injection_depth: 0,
             enabled: true,
-            tags: newPromptTags.length ? newPromptTags : undefined,
         };
         // 顺序表以当前显示顺序为基础追加，不能按 prompts 数组重建：拖动排序只改
         // prompt_order、不动数组，按数组重建会把用户拖好的顺序打回创建顺序。
@@ -1057,12 +1005,7 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
             let n = 1;
             while (used.has(id)) id = `${p.identifier}_${n++}`;
             used.add(id);
-            return {
-                ...p,
-                identifier: id,
-                // Importing an unscoped entry into a section gives it that section's real request tags.
-                ...(!p.marker && getPromptTags(p).length === 0 && newPromptTags.length ? { tags: newPromptTags } : {}),
-            };
+            return { ...p, identifier: id };
         });
         const newPrompts = [...(preset.prompts || []), ...appended];
         // 同 createPromptAtEnd：以显示顺序为基础追加，保住用户拖好的顺序
@@ -1565,107 +1508,18 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                                     </div>
                                 </div>
 
-                                <div className="ui-entry-card flex flex-col gap-3" style={{ cursor: "default" }}>
-                                    <div className="flex flex-col gap-1">
-                                        <h2 className="menu-label ts-16 font-semibold">提示词板块</h2>
-                                        <p className="menu-desc ts-12">条目的适用范围决定实际请求；角色、世界书与记忆 Marker 保持共用。</p>
-                                    </div>
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2" role="tablist" aria-label="预设提示词板块">
-                                        {MAIN_PRESET_SECTIONS.map(section => (
-                                            <button
-                                                key={section.id}
-                                                type="button"
-                                                role="tab"
-                                                aria-selected={activeSection === section.id}
-                                                onClick={() => {
-                                                    setPresetSection(section.id);
-                                                    setEditingPromptId(null);
-                                                    setSelectMode(false);
-                                                    setAppFilterTags(new Set());
-                                                    setAppFilterMode("highlight");
-                                                    setShowSystemEntries(false);
-                                                }}
-                                                className={`rounded-xl border px-3 py-3 text-sm font-semibold transition-colors ${activeSection === section.id ? "border-[var(--c-icon-active)] bg-[var(--c-icon-active)] text-white" : "border-black/10 bg-[var(--c-input)] text-[var(--c-text)]"}`}
-                                            >
-                                                {section.label} <span className="opacity-70 text-xs">{sectionEntries.get(section.id)?.length ?? 0}</span>
-                                            </button>
-                                        ))}
-                                        <button
-                                            type="button"
-                                            role="tab"
-                                            aria-selected={activeSection.startsWith("app:")}
-                                            onClick={() => {
-                                                setPresetSection("app:");
-                                                setEditingPromptId(null);
-                                                setSelectMode(false);
-                                                setAppFilterTags(new Set());
-                                                setAppFilterMode("highlight");
-                                                setShowSystemEntries(false);
-                                            }}
-                                            className={`rounded-xl border px-3 py-3 text-sm font-semibold transition-colors ${activeSection.startsWith("app:") ? "border-[var(--c-icon-active)] bg-[var(--c-icon-active)] text-white" : "border-black/10 bg-[var(--c-input)] text-[var(--c-text)]"}`}
-                                        >
-                                            App <span className="opacity-70 text-xs">{appSections.reduce((sum, id) => sum + (sectionEntries.get(id)?.length ?? 0), 0)}</span>
-                                        </button>
-                                    </div>
-                                    {presetSection.startsWith("app:") && (
-                                        <div className="flex gap-2 overflow-x-auto pb-1" aria-label="App 分类">
-                                            {appSections.length ? appSections.map(id => {
-                                                const appId = id.slice(4);
-                                                const label = tagGroups.find(group => group.id === appId)?.label ?? resolveContentTagLabel(appId);
-                                                return (
-                                                    <button
-                                                        key={id}
-                                                        type="button"
-                                                        onClick={() => { setSelectedAppSection(appId); setEditingPromptId(null); setShowSystemEntries(false); }}
-                                                        className={`shrink-0 rounded-full border px-3 py-2 text-xs font-semibold ${activeSection === id ? "border-[var(--c-icon-active)] bg-[var(--c-icon-active)]/10 text-[var(--c-icon-active)]" : "border-black/10 text-[var(--c-text)]"}`}
-                                                    >{label} · {sectionEntries.get(id)?.length ?? 0}</button>
-                                                );
-                                            }) : <span className="menu-desc ts-12">暂无 App 专属条目</span>}
-                                        </div>
-                                    )}
-                                    {activeSection === "shared" && (
-                                        <div className="flex flex-col gap-2 rounded-xl bg-[var(--c-input)] px-3 py-3">
-                                            <span className="menu-desc ts-12">Marker 共 {(sectionEntries.get("shared") ?? []).filter(prompt => prompt.marker).length} 项，始终按原有绑定读取。</span>
-                                            {broadCustomEntries.length > 0 && (
-                                                <div className="flex items-center justify-between gap-3">
-                                                    <span className="menu-desc ts-12">{broadCustomEntries.length} 条自定义提示词范围较宽，会在多个功能中发送。</span>
-                                                    <button
-                                                        type="button"
-                                                        className="ui-btn ui-btn-soft-action shrink-0 !px-3 !py-2 text-xs"
-                                                        onClick={() => {
-                                                            const ids = new Set(broadCustomEntries.map(prompt => prompt.identifier));
-                                                            updatePreset(preset.id, { prompts: preset.prompts.map(prompt => ids.has(prompt.identifier) ? { ...prompt, ...setPromptTags(["chat", "text"]) } : prompt) });
-                                                            setPresetSection("online");
-                                                        }}
-                                                    >归到线上</button>
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-                                    {currentSystemEntries.length > 0 && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowSystemEntries(value => !value)}
-                                            className="menu-desc ts-12 self-start rounded-full border border-black/10 px-3 py-2"
-                                            aria-expanded={showSystemEntries}
-                                        >
-                                            系统自带 {currentSystemEntries.length} 条 · {showSystemEntries ? "收起" : "查看与调整"}
-                                        </button>
-                                    )}
-                                </div>
-
                                 {/* Prompts Section */}
                                 <div className="flex flex-col gap-4 mt-3">
                                     <div className="mx-2 mb-0 mt-2 flex items-center justify-between">
                                         <div className="flex items-center gap-2">
-                                            <h2 className="ts-20 font-bold leading-none text-black">本板块条目 ({currentSectionEntries.length})</h2>
+                                            <h2 className="ts-20 font-bold leading-none text-black">Prompt Entries ({preset.prompts?.length || 0})</h2>
                                             <button
                                                 type="button"
                                                 onClick={() => setAppFilterOpen(true)}
                                                 className={`inline-flex h-8 items-center justify-center gap-1 rounded-full border px-3 text-xs font-bold shadow-sm transition-all active:scale-95 ${appFilterTags.size > 0 || appFilterMode !== "highlight" ? "border-[var(--c-icon-active)] bg-[var(--c-icon-active)] text-white" : "border-black/10 bg-white text-gray-800 hover:bg-gray-50"}`}
                                             >
                                                 <Filter size={14} strokeWidth={1.8} />
-                                                <span>高级筛选{appFilterTags.size > 0 ? ` · ${appFilterTags.size} 个` : ""}</span>
+                                                <span>按 App{appFilterTags.size > 0 ? ` · ${appFilterTags.size} 个` : ""}</span>
                                             </button>
                                         </div>
                                         {!selectMode && (
@@ -1888,9 +1742,6 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                                                                     <span className="menu-label ts-15 font-semibold break-all">
                                                                         {prompt.name || "未命名提示词"}
                                                                     </span>
-                                                                    {preset.builtIn && !prompt.marker && FACTORY_PROMPT_IDS.has(prompt.identifier) && (
-                                                                        <span className="ui-status-tag shrink-0">系统</span>
-                                                                    )}
                                                                 </div>
                                                                 {!isEditing && (
                                                                     <div className="ts-12 flex items-center gap-[6px] flex-wrap mt-[2px]">
@@ -2276,7 +2127,7 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                                     createPromptAtEnd(preset);
                                 }}
                             >
-                                <Plus size={16} /> 创建到当前板块
+                                <Plus size={16} /> 直接创建
                             </button>
                             <button
                                 type="button"

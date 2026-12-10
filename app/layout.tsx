@@ -8,6 +8,7 @@ import { PWAManifestInjector } from "@/components/pwa-manifest-injector";
 import { shellChannel } from "@/lib/mobile-shell";
 import { PWARegistrar } from "@/components/pwa-registrar";
 import { DeviceCompatibilityBootstrap } from "@/components/device-compatibility-bootstrap";
+import { ShellPushRegistrar } from "@/components/shell-push-registrar";
 import "../styles/fonts.css";
 import "./globals.css";
 
@@ -61,6 +62,7 @@ export default function RootLayout({
         <PWAManifestInjector />
         <PWARegistrar />
         <DeviceCompatibilityBootstrap />
+        <ShellPushRegistrar />
         <CSSImportEnhancer />
         <ChatPluginBootstrap />
         <ChatReasoningVisibilityController />

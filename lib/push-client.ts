@@ -73,6 +73,10 @@ export function peekAccountPushSubscribed(): boolean | null {
 /** 当前账号（任意设备）是否有推送订阅。结果缓存 24 小时。 */
 export async function hasAccountPushSubscription(): Promise<boolean> {
     if (typeof window === "undefined") return false;
+    // The Android shell receives messages through its own Realtime connection.
+    // The personal Web Push gateway checks a different subscription owner and
+    // must not prevent the shell from scheduling offline jobs.
+    if (isShellEnvironment()) return true;
     try {
         const cached = kvGet(PUSH_GATE_KV);
         if (cached) {
@@ -101,6 +105,35 @@ export async function hasAccountPushSubscription(): Promise<boolean> {
 /** 是否运行在安卓壳（FloatShell App）的 WebView 里。壳自带长连接推送通道，不走 Web Push。 */
 export function isShellEnvironment(): boolean {
     return typeof navigator !== "undefined" && navigator.userAgent.includes("FloatShell/");
+}
+
+/** Register the shell endpoint even when the native service's first attempt failed. */
+export async function ensureShellSubscription(): Promise<{ ok: boolean; error?: string }> {
+    if (!isShellEnvironment()) return { ok: false, error: "非安卓壳环境。" };
+    try {
+        const meResponse = await fetch("/api/auth/me", { credentials: "include" });
+        if (!meResponse.ok) return { ok: false, error: `读取账号失败（HTTP ${meResponse.status}）。` };
+        const me = await meResponse.json() as { account?: { id?: string } | null };
+        const accountId = me.account?.id?.trim();
+        if (!accountId) return { ok: false, error: "尚未取得账号身份。" };
+        const response = await fetch("/api/push/subscribe", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                endpoint: `shell:${accountId}`,
+                keys: { p256dh: "shell", auth: "shell" },
+            }),
+        });
+        const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string };
+        if (!response.ok || data.ok !== true) {
+            return { ok: false, error: data.error || `订阅注册失败（HTTP ${response.status}）。` };
+        }
+        markAccountPushSubscribed(true);
+        return { ok: true };
+    } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "订阅注册失败。" };
+    }
 }
 
 function isPushSupported(): boolean {

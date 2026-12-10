@@ -67,6 +67,9 @@ export function sendBrowserNotification(
     title: string,
     options?: { body?: string; icon?: string },
 ): void {
+    // WebView notifications are delivered through the native bridge instead.
+    // The chat notice event carries the session id for opening the right chat.
+    if (typeof navigator !== "undefined" && navigator.userAgent.includes("FloatShell/")) return;
     if (!isNotificationEnabled()) return;
     if (!document.hidden) return;
 

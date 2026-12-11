@@ -1060,6 +1060,27 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         marker: "发言前思考（后置）",
     });
 
+    // Keep the immediate reply target explicit after all post-context preset
+    // entries. This does not duplicate or rewrite the user's text; it prevents a
+    // long preset tail from making weaker models answer a generic topic instead of
+    // the current turn. Proactive/follow-up generations (whose latest turn is not a
+    // user message) are deliberately left untouched.
+    const latestPromptHistoryMessage = [...history].reverse().find(message =>
+        message.mediaType !== "music_notify"
+        && message.mediaType !== "tool_notice"
+        && !isNativeToolResultMessage(message)
+        && message.mediaType !== "memory_write_request"
+    );
+    if (latestPromptHistoryMessage && resolveHistoryPromptRole(latestPromptHistoryMessage) === "user") {
+        blocks.push({
+            text: "<reply_target>直接回应上方最后一条 user 消息。角色设定、已激活世界书与记忆均是本轮事实依据；不得跳过用户输入或用泛化回复替代。</reply_target>",
+            role: "system",
+            depth: 0,
+            order: Number.MAX_SAFE_INTEGER,
+            marker: "Current turn reply target",
+        });
+    }
+
     // --- Sort: depth descending, then order ascending ---
     blocks.sort((a, b) => {
         if (b.depth !== a.depth) return b.depth - a.depth;

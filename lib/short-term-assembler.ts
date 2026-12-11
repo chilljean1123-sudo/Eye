@@ -964,13 +964,22 @@ export function prepareShortTermContext(
     const memConfig = loadMemoryConfig();
     timeline = filterTimelineByAllowedSources(timeline, memConfig.shortTermAllowedSources);
 
-    // Activation context: full timeline for keyword matching (not truncated)
-    const wbActivationContext = timeline.slice(-10).map(e => e.content).join("\n");
     const budget = memConfig.shortTermTokenBudget;
     const currentTag = getFeatureTag(appId);
     const history = appId === "chat"
         ? selectRecentChatTurns(options?.history ?? [])
         : options?.history ?? [];
+    // World-book and vector-memory activation must see the live conversation too.
+    // Previously this only scanned the native timeline, so the message the user had
+    // just sent could be absent until a later timeline sync (or absent forever when
+    // direct-chat timeline entries were intentionally skipped).
+    const wbActivationContext = [
+        ...timeline.slice(-10).map(entry => entry.content),
+        ...history.slice(-10).map(message => message.content),
+    ]
+        .map(content => content.trim())
+        .filter(Boolean)
+        .join("\n");
     const characterName = loadCharacters().find(c => c.id === characterId)?.name ?? "角色";
     const wrapsCurrentHistory = appId === "chat" || appId === "group_chat" || appId === "story" || appId === "vn" || appId === "adventure";
     const skipDirectChatEntries = appId === "chat" && !options?.includeDirectChatEntries;
@@ -1130,13 +1139,30 @@ export function prepareShortTermContext(
         }
     }
 
-    // Determine survivors
+    // Determine survivors. The latest user turn is an invariant, not an optional
+    // memory item: a small budget must never make the model answer without seeing
+    // the message that triggered this generation. Keep that user message and every
+    // prompt-visible message after it even when their timestamps are malformed or
+    // the protected turn itself exceeds the configured budget.
     const survivingEntryIds = new Set<string>();
     const survivingMsgIndices = new Set<number>();
     for (let i = startIdx; i < pool.length; i++) {
         const p = pool[i];
         if (p.kind === "entry") survivingEntryIds.add(p.entryId);
         else survivingMsgIndices.add(p.msgIdx);
+    }
+    let latestUserIndex = -1;
+    for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].role !== "user") continue;
+        if (isPromptHiddenChatMessage(history[i], { includeNativeToolHistory: options?.includeNativeToolHistory })) continue;
+        latestUserIndex = i;
+        break;
+    }
+    if (latestUserIndex >= 0) {
+        for (let i = latestUserIndex; i < history.length; i++) {
+            if (isPromptHiddenChatMessage(history[i], { includeNativeToolHistory: options?.includeNativeToolHistory })) continue;
+            survivingMsgIndices.add(i);
+        }
     }
 
     // Build truncated history (preserve original order)
@@ -1163,9 +1189,9 @@ export function prepareShortTermContext(
     }
 
     const unifiedRecentItems: UnifiedRecentItem[] = [];
-    for (let i = startIdx; i < pool.length; i++) {
-        const item = pool[i];
+    for (const item of pool) {
         if (item.kind === "entry") {
+            if (!survivingEntryIds.has(item.entryId)) continue;
             const meta = entryMeta.get(item.entryId);
             if (!meta) continue;
             unifiedRecentItems.push({
@@ -1178,6 +1204,7 @@ export function prepareShortTermContext(
             continue;
         }
 
+        if (!survivingMsgIndices.has(item.msgIdx)) continue;
         const historyIndex = historyIndexMap.get(item.msgIdx);
         if (historyIndex === undefined) continue;
         unifiedRecentItems.push({

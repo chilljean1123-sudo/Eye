@@ -44,7 +44,7 @@ import { downloadFile } from "@/lib/download-utils";
 import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-scheme-storage";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { KeyboardAutoSendDebounceItem } from "@/components/chat/keyboard-auto-send-debounce-item";
-import { ChevronRight, Image as ImageIcon, Video, Mic, UserMinus, UserPlus, Users, Pin, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, X, Play, Upload, Download, Save, FolderOpen, type LucideIcon } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, Video, Mic, UserMinus, UserPlus, Users, Pin, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, Gauge, X, Play, Upload, Download, Save, FolderOpen, type LucideIcon } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { ConfirmDialog } from "@/components/ui/modal";
@@ -181,6 +181,7 @@ import {
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
 import { MessageBubble, isStandaloneHtmlPreviewContent } from "./message-bubble";
 import { ScreenEffectSettingsModal } from "./screen-effect-settings-modal";
+import { calculateChatTypingDelayMs, normalizeChatTypingSpeedConfig, type ChatTypingSpeedConfig } from "@/lib/chat-typing-speed";
 
 type ChatSettingsPanelProps = {
     session: ChatSession;
@@ -396,6 +397,7 @@ export function ChatSettingsPanel({
     // 流式生成：按会话区分（线上/线下），存 ChatSession 字段，默认关
     const [streamOnline, setStreamOnline] = useState(session.streamOnline === true);
     const [streamOffline, setStreamOffline] = useState(session.streamOffline === true);
+    const [typingSpeed, setTypingSpeed] = useState(() => normalizeChatTypingSpeedConfig(session.typingSpeed));
     const defaultBilingualPrompt = session.isGroup ? DEFAULT_GROUP_CHAT_BILINGUAL_PROMPT : DEFAULT_CHAT_BILINGUAL_PROMPT;
     const defaultOfflineBilingualPrompt = session.isGroup ? DEFAULT_GROUP_OFFLINE_CHAT_BILINGUAL_PROMPT : DEFAULT_OFFLINE_CHAT_BILINGUAL_PROMPT;
     const [bilingualTranslationPrompt, setBilingualTranslationPrompt] = useState(session.bilingualTranslationPrompt || defaultBilingualPrompt);
@@ -660,6 +662,26 @@ export function ChatSettingsPanel({
         const next = normalizeVisionImagePromptLimit(value);
         setVisionImagePromptLimit(next);
         updateSession({ visionImagePromptLimit: next });
+    };
+
+    const updateTypingSpeed = (updates: Partial<ChatTypingSpeedConfig>) => {
+        const next = normalizeChatTypingSpeedConfig({ ...typingSpeed, ...updates });
+        setTypingSpeed(next);
+        const sessionUpdates: Partial<ChatSession> = { typingSpeed: next };
+        if (next.customEnabled && streamOnline) {
+            setStreamOnline(false);
+            sessionUpdates.streamOnline = false;
+        }
+        updateSession(sessionUpdates);
+    };
+
+    const typingExample = (rhythm: "quick" | "normal" | "hesitant") => {
+        const ms = calculateChatTypingDelayMs(
+            { ...typingSpeed, customEnabled: true },
+            "这是一条十字的消息呀",
+            { rhythm, naturalJitter: false },
+        );
+        return `${(ms / 1000).toFixed(1)} 秒`;
     };
 
     const openBilingualPromptEditor = () => {
@@ -1093,14 +1115,97 @@ export function ChatSettingsPanel({
                             </div>
                         </div>
                         <div className="menu-item">
+                            <ChatInfoIcon icon={Gauge} color={BINDING_ACCENTS.memory} />
+                            <div className="menu-label-group">
+                                <span className="menu-label">自定义打字速度</span>
+                                <span className="menu-desc">
+                                    关闭＝自动节奏；开启后按下方基准逐条显示，短句更快、犹豫语气更慢
+                                </span>
+                            </div>
+                            <div className="menu-right">
+                                <Toggle
+                                    checked={typingSpeed.customEnabled}
+                                    onChange={c => updateTypingSpeed({ customEnabled: c })}
+                                />
+                            </div>
+                        </div>
+                        {typingSpeed.customEnabled && (
+                            <>
+                                <div className="menu-item">
+                                    <div className="menu-label-group min-w-[76px] flex-none">
+                                        <span className="menu-label">每个字</span>
+                                    </div>
+                                    <div className="menu-right flex-1 gap-3">
+                                        <input
+                                            aria-label="每个字的基础打字时间"
+                                            type="range"
+                                            min={0.05}
+                                            max={1.2}
+                                            step={0.05}
+                                            value={typingSpeed.secondsPerCharacter}
+                                            onChange={event => updateTypingSpeed({ secondsPerCharacter: Number(event.target.value) })}
+                                            className="ui-slider min-w-0 flex-1"
+                                        />
+                                        <span className="menu-desc w-[58px] shrink-0 text-right">{typingSpeed.secondsPerCharacter.toFixed(2)} 秒</span>
+                                    </div>
+                                </div>
+                                <div className="menu-item">
+                                    <div className="menu-label-group min-w-[76px] flex-none">
+                                        <span className="menu-label">消息间隔</span>
+                                    </div>
+                                    <div className="menu-right flex-1 gap-3">
+                                        <input
+                                            aria-label="连发消息之间的间隔"
+                                            type="range"
+                                            min={0}
+                                            max={5}
+                                            step={0.1}
+                                            value={typingSpeed.messageIntervalSeconds}
+                                            onChange={event => updateTypingSpeed({ messageIntervalSeconds: Number(event.target.value) })}
+                                            className="ui-slider min-w-0 flex-1"
+                                        />
+                                        <span className="menu-desc w-[58px] shrink-0 text-right">{typingSpeed.messageIntervalSeconds.toFixed(1)} 秒</span>
+                                    </div>
+                                </div>
+                                <div className="menu-item">
+                                    <div className="menu-label-group min-w-[76px] flex-none">
+                                        <span className="menu-label">单条最长</span>
+                                    </div>
+                                    <div className="menu-right flex-1 gap-3">
+                                        <input
+                                            aria-label="单条消息最长等待时间"
+                                            type="range"
+                                            min={0}
+                                            max={30}
+                                            step={1}
+                                            value={typingSpeed.maxWaitSeconds}
+                                            onChange={event => updateTypingSpeed({ maxWaitSeconds: Number(event.target.value) })}
+                                            className="ui-slider min-w-0 flex-1"
+                                        />
+                                        <span className="menu-desc w-[58px] shrink-0 text-right">{typingSpeed.maxWaitSeconds > 0 ? `${typingSpeed.maxWaitSeconds} 秒` : "不限"}</span>
+                                    </div>
+                                </div>
+                                <div className="menu-item" style={{ cursor: "default" }}>
+                                    <div className="menu-label-group">
+                                        <span className="menu-desc leading-5">
+                                            例：10 个字约为——脱口而出 {typingExample("quick")} · 普通 {typingExample("normal")} · 犹豫 {typingExample("hesitant")}；每次会有轻微浮动
+                                        </span>
+                                    </div>
+                                </div>
+                            </>
+                        )}
+                        <div className="menu-item">
                             <ChatInfoIcon icon={Sparkles} color={BINDING_ACCENTS.api} />
                             <div className="menu-label-group">
                                 <span className="menu-label">线上流式生成</span>
-                                <span className="menu-desc">仅当前会话：线上 AI 回复边生成边显示；关闭则整段返回</span>
+                                <span className="menu-desc">{typingSpeed.customEnabled
+                                    ? "自定义打字速度开启时，以逐条打字节奏为准"
+                                    : "仅当前会话：线上 AI 回复边生成边显示；关闭则整段返回"}</span>
                             </div>
                             <div className="menu-right">
                                 <Toggle
                                     checked={streamOnline}
+                                    disabled={typingSpeed.customEnabled}
                                     onChange={c => {
                                         setStreamOnline(c);
                                         updateSession({ streamOnline: c });

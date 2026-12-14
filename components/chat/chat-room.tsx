@@ -84,6 +84,7 @@ import {
     rollChatDiceFace,
 } from "@/lib/chat-screen-effects";
 import { abortableDelay, throwIfAborted } from "@/lib/abort-utils";
+import { calculateChatTypingDelayMs } from "@/lib/chat-typing-speed";
 import { GROUP_SELF_KEY, canGroupAdminAct, applyGroupAdminAction, buildGroupAdminNoticeText, getGroupMemberDisplayName, getGroupMuteRemainingMs, getGroupRole, isGroupMuted, formatMuteRemainingLabel, resolveGroupMemberKeyByName, type GroupAdminAction } from "@/lib/group-admin";
 import { extractTextToolDirectiveText } from "@/lib/text-tool-protocol";
 import { emitChatPluginEvent, getChatPluginHookBus, runChatPluginTransform } from "@/lib/chat-plugin-hooks";
@@ -2421,6 +2422,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             return latest;
         };
         let isFirst = true;
+        const waitForTypingRhythm = async (content: string) => {
+            if (revealOptions?.instantReveal) return;
+            const delayMs = calculateChatTypingDelayMs(session.typingSpeed, content, {
+                hasPreviousMessage: !isFirst,
+            });
+            await abortableDelay(delayMs, guard?.signal);
+            throwIfGenerationStopped(guard);
+        };
         for (const r of results) {
             throwIfGenerationStopped(guard);
             // 被踢出或禁言中的角色本轮不再发声
@@ -2493,10 +2502,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     continue;
                 }
                 if (part.mediaType === "group_admin_notice") {
-                    if (!isFirst && !revealOptions?.instantReveal) await abortableDelay(800, guard?.signal);
-                    throwIfGenerationStopped(guard);
                     const applied = applyAIGroupAdminAction(r.characterId, part.mediaData);
                     if (!applied) continue; // 无权限/名字不合法：整个标签静默丢弃
+                    await waitForTypingRhythm(applied.content);
                     isFirst = false;
                     // 带上段落自己的 batch 元数据（与拍一拍同款）：
                     // 投影层按 batch 连续排布，缺了会被后续气泡挤到整段末尾
@@ -2521,8 +2529,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 if (part.mediaType === "poke") {
                     const pokeSender = (part.mediaData?.pokeSender === "我" ? r.characterName : part.mediaData?.pokeSender) || r.characterName;
                     const pokeTarget = part.mediaData?.pokeTarget || "某人";
-                    if (!isFirst && !revealOptions?.instantReveal) await abortableDelay(800, guard?.signal);
-                    throwIfGenerationStopped(guard);
+                    await waitForTypingRhythm(`${pokeSender}拍了拍${pokeTarget}`);
                     isFirst = false;
                     const msg = pushChatMessage({
                         sessionId: session.id, role: "assistant",
@@ -2547,8 +2554,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     });
                     continue;
                 }
-                if (!isFirst && !revealOptions?.instantReveal) await abortableDelay(800, guard?.signal);
-                throwIfGenerationStopped(guard);
+                await waitForTypingRhythm(part.content || part.mediaData?.label || "消息");
                 isFirst = false;
                 const attachHere = !attachedState && canCarryFoldedPanel(part);
                 const draft = buildAssistantMessageDraft(part, {
@@ -2997,16 +3003,19 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             return msg;
         };
 
-        // Display messages one by one with staggered delays; update preview and notice with the same rhythm.
+        // Display messages one by one using the current room's typing rhythm; update preview and notice in sync.
         // 流式预览已经按段展示过一遍时（instantReveal）直接全部放出，避免二次「重播」。
-        if (messageDrafts.length <= 1 || options?.instantReveal) {
+        if (options?.instantReveal) {
             messageDrafts.forEach(publishVisibleMessage);
         } else {
-            publishVisibleMessage(messageDrafts[0]);
-            for (let i = 1; i < messageDrafts.length; i++) {
-                await abortableDelay(800, options?.signal);
+            for (let i = 0; i < messageDrafts.length; i++) {
+                const entry = messageDrafts[i];
+                const delayMs = calculateChatTypingDelayMs(session.typingSpeed, entry.draft.content || entry.draft.mediaData?.label || "消息", {
+                    hasPreviousMessage: i > 0,
+                });
+                await abortableDelay(delayMs, options?.signal);
                 throwIfGenerationStopped(options);
-                publishVisibleMessage(messageDrafts[i]);
+                publishVisibleMessage(entry);
             }
         }
         if (imageReplacementTasks.length > 0) {

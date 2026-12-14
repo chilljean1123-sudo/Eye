@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled } from "@/lib/chat-storage";
+import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_MESSAGE_PUSHED_EVENT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled } from "@/lib/chat-storage";
 import { cleanStreamText, splitStreamPreviewSegments, stripLiteralTexts, stripXmlTagBlocks } from "@/lib/stream-preview";
 import type { StateValue } from "@/lib/chat-storage";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
@@ -1396,6 +1396,45 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         applyStoredMessageWindow(loadChatMessages(session.id));
     }, [applyStoredMessageWindow, session.id]);
 
+    // 会话列表和聊天室必须消费同一条“消息已落库”事件。过去列表会立刻更新预览，
+    // 但已打开的聊天室只监听了少数后台来源，普通后台回复恰好在进入房间时完成时，
+    // 就会出现列表有新消息、房间仍停留在旧快照的情况。
+    useEffect(() => {
+        let syncQueued = false;
+        let disposed = false;
+
+        const queueStorageSync = () => {
+            if (syncQueued || disposed) return;
+            syncQueued = true;
+            queueMicrotask(() => {
+                syncQueued = false;
+                if (!disposed) syncMessagesFromStorage();
+            });
+        };
+        const onMessagePushed = (event: Event) => {
+            const message = (event as CustomEvent<{ message?: ChatMessage }>).detail?.message;
+            if (message?.sessionId === session.id) queueStorageSync();
+        };
+        const onVisibilityChange = () => {
+            if (document.visibilityState === "visible") queueStorageSync();
+        };
+
+        window.addEventListener(CHAT_MESSAGE_PUSHED_EVENT, onMessagePushed);
+        window.addEventListener("focus", queueStorageSync);
+        window.addEventListener("pageshow", queueStorageSync);
+        document.addEventListener("visibilitychange", onVisibilityChange);
+
+        // 补上监听器注册前已经落库、但初始渲染尚未读取到的消息。
+        queueStorageSync();
+        return () => {
+            disposed = true;
+            window.removeEventListener(CHAT_MESSAGE_PUSHED_EVENT, onMessagePushed);
+            window.removeEventListener("focus", queueStorageSync);
+            window.removeEventListener("pageshow", queueStorageSync);
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+        };
+    }, [session.id, syncMessagesFromStorage]);
+
     const closeContextMenu = () => {
         setActiveMessageId(null);
         setActiveOfflineTarget(null);
@@ -1750,21 +1789,26 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setEditingOfflineContent("");
         setOfflineTurns(loadChatOfflineTurns(session.id));
 
-        // Prewarm sticker cache for all relevant characters, then load messages
+        // 先展示当前消息，再异步预热表情缓存。旧逻辑在预热前截取消息快照、预热后
+        // 才 setMessages；这期间若后台新消息落库，旧快照会反过来覆盖新消息。
         const allMsgs = loadChatMessages(session.id);
         const msgs = allMsgs.length > INITIAL_LOAD ? allMsgs.slice(-INITIAL_LOAD) : allMsgs;
         const nextHasMore = allMsgs.length > INITIAL_LOAD;
         hasMoreRef.current = nextHasMore;
         setHasMore(nextHasMore);
+        setStickerReady(false);
+        needsInitialScrollRef.current = true;
+        prevMsgCountRef.current = 0;
+        visibleMessagesRef.current = msgs;
+        setMessages(msgs);
         const charIds = session.isGroup && session.participantIds
             ? session.participantIds
             : [session.contactId];
         Promise.all(charIds.map(id => prewarmStickerCache(id))).then(() => {
+            if (!mountedRef.current) return;
             setStickerReady(true);
-            needsInitialScrollRef.current = true;
-            prevMsgCountRef.current = 0;
-            visibleMessagesRef.current = msgs;
-            setMessages(msgs);
+            // 预热期间可能正好收到后台回复；完成后只重新读取最新存储，绝不回写旧快照。
+            syncMessagesFromStorage();
         });
 
         // If a background generation is still in progress, show loading indicator.

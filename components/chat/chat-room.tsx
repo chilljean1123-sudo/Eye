@@ -490,7 +490,7 @@ type PendingMessageJump = {
 
 const TRANSIENT_MESSAGE_PREFIX = "ui-transient-";
 const QUOTE_SWIPE_START_PX = 10;
-const QUOTE_SWIPE_TRIGGER_PX = 58;
+const QUOTE_SWIPE_TRIGGER_PX = 42;
 const QUOTE_SWIPE_MAX_PX = 92;
 type RichModalKind = "photo" | "text_photo" | "red_packet" | "transfer" | "location" | "transfer_target" | "voice_msg" | "gift" | "system_instruction";
 type ChatTextInputHandle = {
@@ -4923,13 +4923,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
     };
 
-    const handleBubblePointerUp = (e: React.PointerEvent) => {
+    const finishBubbleSwipe = (e: React.PointerEvent) => {
         const gesture = quoteSwipeRef.current;
+        // 某些 Android WebView 会把最后一段 pointermove 合并进 pointerup / pointercancel。
+        // 因此不能只信上一次 move 写下的 thresholdReached，要把松手瞬间位移也算进去。
+        const finalDx = gesture && gesture.pointerId === e.pointerId
+            ? e.clientX - gesture.startX
+            : 0;
         const shouldQuote = Boolean(
             gesture
             && gesture.pointerId === e.pointerId
             && gesture.swiping
-            && gesture.thresholdReached
+            && (gesture.thresholdReached || gesture.offsetX >= QUOTE_SWIPE_TRIGGER_PX || finalDx >= QUOTE_SWIPE_TRIGGER_PX)
         );
 
         handleMessagePointerUp(e);
@@ -4943,6 +4948,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             setActiveMessageId(null);
             closeContextMenu();
         }
+    };
+
+    const handleBubblePointerUp = (e: React.PointerEvent) => {
+        finishBubbleSwipe(e);
+    };
+
+    const handleBubblePointerCancel = (e: React.PointerEvent) => {
+        // WebView 在明确的横向手势结束时也可能发 pointercancel；达到阈值仍按用户意图引用。
+        finishBubbleSwipe(e);
     };
 
     const handleMessagePointerCancel = () => {
@@ -6189,7 +6203,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             {...(editingMessageId !== msg.id ? {
                                                 onPointerDown: (e: React.PointerEvent) => { e.stopPropagation(); handleBubblePointerDown(e, msg); },
                                                 onPointerUp: (e: React.PointerEvent) => handleBubblePointerUp(e),
-                                                onPointerCancel: handleMessagePointerCancel,
+                                                onPointerCancel: handleBubblePointerCancel,
                                                 onPointerMove: handleBubblePointerMove,
                                                 onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); openMessageContextMenu(msg.id, { x: e.clientX, y: e.clientY }); },
                                             } : {})}

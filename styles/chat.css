@@ -1022,6 +1022,53 @@
   color: var(--c-text-title);
 }
 
+/* ── Swipe a bubble right to quote it ── */
+.chat-quote-swipe-target {
+  z-index: 1;
+  translate: var(--chat-quote-swipe-x, 0px) 0;
+  transition: translate 180ms cubic-bezier(.2, .8, .2, 1);
+  touch-action: pan-y;
+  will-change: translate;
+}
+.chat-quote-swipe-target[data-quote-swipe-dragging] {
+  transition: none;
+}
+.chat-quote-swipe-indicator {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  z-index: 0;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--c-icon);
+  background: color-mix(in srgb, var(--c-card-bg) 88%, transparent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scale(.72) rotate(-8deg);
+  transition: opacity 120ms ease, transform 160ms cubic-bezier(.2, .8, .2, 1), color 120ms ease, background-color 120ms ease;
+}
+.chat-quote-swipe-indicator[data-active] {
+  opacity: .72;
+  transform: translateY(-50%) scale(.9) rotate(0deg);
+}
+.chat-quote-swipe-indicator[data-ready] {
+  opacity: 1;
+  color: #fff;
+  background: var(--c-icon-active, var(--c-primary));
+  transform: translateY(-50%) scale(1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-quote-swipe-target,
+  .chat-quote-swipe-indicator {
+    transition-duration: 1ms;
+  }
+}
+
 /* ── Context menu ── */
 .ctx-menu {
   background: var(--ctx-menu-bg, #2c2c2c);

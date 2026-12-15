@@ -489,6 +489,9 @@ type PendingMessageJump = {
 };
 
 const TRANSIENT_MESSAGE_PREFIX = "ui-transient-";
+const QUOTE_SWIPE_START_PX = 10;
+const QUOTE_SWIPE_TRIGGER_PX = 58;
+const QUOTE_SWIPE_MAX_PX = 92;
 type RichModalKind = "photo" | "text_photo" | "red_packet" | "transfer" | "location" | "transfer_target" | "voice_msg" | "gift" | "system_instruction";
 type ChatTextInputHandle = {
     appendText: (text: string, options?: { focus?: boolean }) => void;
@@ -503,6 +506,18 @@ type OfflineTextInputHandle = {
 function isTransientMessage(msg: Pick<ChatMessage, "id"> | string): boolean {
     return (typeof msg === "string" ? msg : msg.id).startsWith(TRANSIENT_MESSAGE_PREFIX);
 }
+
+type QuoteSwipeGesture = {
+    pointerId: number;
+    message: ChatMessage;
+    element: HTMLElement;
+    indicator: HTMLElement | null;
+    startX: number;
+    startY: number;
+    offsetX: number;
+    swiping: boolean;
+    thresholdReached: boolean;
+};
 
 function copyTextToClipboard(text: string): void {
     const fallbackCopy = () => {
@@ -1342,6 +1357,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
     const startPosRef = useRef<{ x: number, y: number } | null>(null);
     const longPressTriggeredRef = useRef(false);
+    const quoteSwipeRef = useRef<QuoteSwipeGesture | null>(null);
 
     const scrollRef = useRef<HTMLDivElement>(null);
     const mountedRef = useRef(true);
@@ -4812,6 +4828,87 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }, 500); // 500ms long press
     };
 
+    const resetQuoteSwipeVisual = (gesture: QuoteSwipeGesture | null) => {
+        if (!gesture) return;
+        gesture.element.removeAttribute("data-quote-swipe-dragging");
+        gesture.element.style.setProperty("--chat-quote-swipe-x", "0px");
+        gesture.indicator?.removeAttribute("data-active");
+        gesture.indicator?.removeAttribute("data-ready");
+        try {
+            if (gesture.element.hasPointerCapture(gesture.pointerId)) {
+                gesture.element.releasePointerCapture(gesture.pointerId);
+            }
+        } catch { /* element may already be detached */ }
+    };
+
+    const handleBubblePointerDown = (e: React.PointerEvent, message: ChatMessage) => {
+        if (isMultiSelectMode) return;
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+
+        handleMessagePointerDown(e, message.id);
+        const element = e.currentTarget as HTMLElement;
+        const indicator = element.parentElement?.querySelector<HTMLElement>(".chat-quote-swipe-indicator") || null;
+        quoteSwipeRef.current = {
+            pointerId: e.pointerId,
+            message,
+            element,
+            indicator,
+            startX: e.clientX,
+            startY: e.clientY,
+            offsetX: 0,
+            swiping: false,
+            thresholdReached: false,
+        };
+        element.style.setProperty("--chat-quote-swipe-x", "0px");
+        try { element.setPointerCapture(e.pointerId); } catch { /* unsupported capture */ }
+    };
+
+    const handleBubblePointerMove = (e: React.PointerEvent) => {
+        const gesture = quoteSwipeRef.current;
+        if (!gesture || gesture.pointerId !== e.pointerId) return;
+
+        const dx = e.clientX - gesture.startX;
+        const dy = e.clientY - gesture.startY;
+        const absX = Math.abs(dx);
+        const absY = Math.abs(dy);
+
+        if (!gesture.swiping) {
+            if (absX < QUOTE_SWIPE_START_PX && absY < QUOTE_SWIPE_START_PX) return;
+            // 只接管明确的向右横滑；纵向移动继续交给消息列表滚动。
+            if (dx <= 0 || absY > absX * 0.8) {
+                handleMessagePointerCancel();
+                return;
+            }
+            gesture.swiping = true;
+            gesture.element.setAttribute("data-quote-swipe-dragging", "");
+            gesture.indicator?.setAttribute("data-active", "");
+            if (longPressTimerRef.current) {
+                clearTimeout(longPressTimerRef.current);
+                longPressTimerRef.current = null;
+            }
+            longPressTriggeredRef.current = false;
+        }
+
+        if (e.cancelable) e.preventDefault();
+        e.stopPropagation();
+        const resisted = dx <= QUOTE_SWIPE_TRIGGER_PX
+            ? dx
+            : QUOTE_SWIPE_TRIGGER_PX + (dx - QUOTE_SWIPE_TRIGGER_PX) * 0.24;
+        gesture.offsetX = Math.max(0, Math.min(QUOTE_SWIPE_MAX_PX, resisted));
+        gesture.element.style.setProperty("--chat-quote-swipe-x", `${gesture.offsetX}px`);
+
+        const reached = gesture.offsetX >= QUOTE_SWIPE_TRIGGER_PX;
+        if (reached !== gesture.thresholdReached) {
+            gesture.thresholdReached = reached;
+            if (reached) {
+                gesture.indicator?.setAttribute("data-ready", "");
+                try { navigator.vibrate?.(8); } catch { /* haptics are optional */ }
+            } else {
+                gesture.indicator?.removeAttribute("data-ready");
+            }
+        }
+    };
+
     const handleMessagePointerUp = (e: React.PointerEvent) => {
         startPosRef.current = null;
         if (longPressTimerRef.current) {
@@ -4826,7 +4923,31 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
     };
 
+    const handleBubblePointerUp = (e: React.PointerEvent) => {
+        const gesture = quoteSwipeRef.current;
+        const shouldQuote = Boolean(
+            gesture
+            && gesture.pointerId === e.pointerId
+            && gesture.swiping
+            && gesture.thresholdReached
+        );
+
+        handleMessagePointerUp(e);
+        resetQuoteSwipeVisual(gesture);
+        quoteSwipeRef.current = null;
+
+        if (shouldQuote && gesture) {
+            e.preventDefault();
+            e.stopPropagation();
+            setQuotingMessage(gesture.message);
+            setActiveMessageId(null);
+            closeContextMenu();
+        }
+    };
+
     const handleMessagePointerCancel = () => {
+        resetQuoteSwipeVisual(quoteSwipeRef.current);
+        quoteSwipeRef.current = null;
         startPosRef.current = null;
         longPressTriggeredRef.current = false;
         if (longPressTimerRef.current) {
@@ -6052,28 +6173,27 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             )
                                         )}
                                         {!isSilentThought && !isEmptyBubble && <div
-                                            className={`chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%] ${isStandaloneHtmlPreview ? "chat-msg-content-wrap-html" : ""}`}
+                                            className={`chat-msg-content-wrap relative flex flex-col min-w-0 max-w-[70%] ${isStandaloneHtmlPreview ? "chat-msg-content-wrap-html" : ""}`}
                                             {...(isStandaloneHtmlPreview ? { "data-html": "true" } : {})}
                                         >
                                             {session.isGroup && msg.role !== "user" && (
                                                 <span className="chat-group-sender-name">{msg.senderName || ""}{renderGroupRoleBadge(msg.senderCharacterId)}</span>
                                             )}
+                                            <span className="chat-quote-swipe-indicator" aria-hidden="true">
+                                                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                    <path d="M9 17 4 12l5-5" />
+                                                    <path d="M4 12h9a7 7 0 0 1 7 7" />
+                                                </svg>
+                                            </span>
                                             <div
                                             {...(editingMessageId !== msg.id ? {
-                                                onPointerDown: (e: React.PointerEvent) => { e.stopPropagation(); handleMessagePointerDown(e, msg.id); },
-                                                onPointerUp: (e: React.PointerEvent) => handleMessagePointerUp(e),
+                                                onPointerDown: (e: React.PointerEvent) => { e.stopPropagation(); handleBubblePointerDown(e, msg); },
+                                                onPointerUp: (e: React.PointerEvent) => handleBubblePointerUp(e),
                                                 onPointerCancel: handleMessagePointerCancel,
-                                                onPointerLeave: handleMessagePointerCancel,
-                                                onPointerMove: (e: React.PointerEvent) => {
-                                                    if (startPosRef.current) {
-                                                        const dx = Math.abs(e.clientX - startPosRef.current.x);
-                                                        const dy = Math.abs(e.clientY - startPosRef.current.y);
-                                                        if (dx > 10 || dy > 10) handleMessagePointerCancel();
-                                                    }
-                                                },
+                                                onPointerMove: handleBubblePointerMove,
                                                 onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); openMessageContextMenu(msg.id, { x: e.clientX, y: e.clientY }); },
                                             } : {})}
-                                            className={`chat-bubble-role-${msg.role} ${isMediaBubble ? "chat-bubble-media" : ""} ${isStandaloneHtmlPreview ? "chat-bubble-html-preview" : ""} ${renderMsg.mediaType === "music_share" ? "chat-bubble-music-share" : ""} ${renderMsg.mediaType === "gift" || renderMsg.mediaType === "image" || isStandaloneHtmlPreview ? "rounded-none" : "rounded-md"} break-words relative cursor-pointer select-none`}
+                                            className={`chat-quote-swipe-target chat-bubble-role-${msg.role} ${isMediaBubble ? "chat-bubble-media" : ""} ${isStandaloneHtmlPreview ? "chat-bubble-html-preview" : ""} ${renderMsg.mediaType === "music_share" ? "chat-bubble-music-share" : ""} ${renderMsg.mediaType === "gift" || renderMsg.mediaType === "image" || isStandaloneHtmlPreview ? "rounded-none" : "rounded-md"} break-words relative cursor-pointer select-none`}
                                             style={isStandaloneHtmlPreview ? STANDALONE_CARD_BUBBLE_STYLE : undefined}
                                             data-ui={msg.role === "user" ? "bubble-user" : "bubble-bot"}
                                             data-msg-id={msg.id}

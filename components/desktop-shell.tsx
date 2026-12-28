@@ -1171,6 +1171,37 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [slotIconHeight, setSlotIconHeight] = useState<number | null>(null);
   const [slotRowStep, setSlotRowStep] = useState<number | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const onNativeBack = (event: Event) => {
+      const detail = (event as CustomEvent<{ handled: boolean }>).detail;
+      const shell = shellRef.current;
+      if (!detail || detail.handled || !shell) return;
+
+      // Cached pages may still be mounted. Only invoke a control that is currently
+      // reachable on screen, starting with the most recently rendered layer.
+      const controls = shell.querySelectorAll<HTMLButtonElement>(
+        'button.page-back-btn, button[aria-label="返回"], button[title="返回"]',
+      );
+      for (const button of Array.from(controls).reverse()) {
+        if (button.disabled || button.closest('[inert], [aria-hidden="true"]')) continue;
+        const rect = button.getBoundingClientRect();
+        if (!rect.width || !rect.height) continue;
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        if (!hit || !button.contains(hit)) continue;
+        detail.handled = true;
+        button.click();
+        return;
+      }
+
+      if (activeApp || openFolderId) {
+        // A modal can temporarily cover the page's back control.
+        detail.handled = true;
+        if (!activeApp) setOpenFolderId(null);
+      }
+    };
+    window.addEventListener("floatphone-native-back", onNativeBack);
+    return () => window.removeEventListener("floatphone-native-back", onNativeBack);
+  }, [activeApp, openFolderId]);
   const glassBusyTimerRef = useRef<number>(0);
   const iconGridRef = useRef<HTMLElement | null>(null);
   const swipeRef = useRef<{

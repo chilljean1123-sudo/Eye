@@ -310,9 +310,11 @@ export function getMaxToolRounds(): number {
 }
 
 /** 会话是否开启线上流式生成（默认关；按会话独立控制，单聊/群聊都生效） */
-export function isSessionStreamingEnabled(session: Pick<ChatSession, "streamOnline" | "streamOffline"> | null | undefined, online: boolean): boolean {
+export function isSessionStreamingEnabled(session: Pick<ChatSession, "streamOnline" | "streamOffline" | "typingSpeed"> | null | undefined, online: boolean): boolean {
     if (!session) return false;
-    return online ? session.streamOnline === true : session.streamOffline === true;
+    return online
+        ? session.typingSpeed?.customEnabled !== true && session.streamOnline === true
+        : session.streamOffline === true;
 }
 
 /** 解析生效中的提示音：私聊专属字段覆盖全局字段，未设置的字段继续继承。 */

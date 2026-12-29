@@ -1532,15 +1532,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 setIsGenerating(true);
             }
         };
-        const onMessageSaved = (e: Event) => {
-            const detail = (e as CustomEvent<{ sessionId?: string; message?: ChatMessage }>).detail;
-            if (detail?.sessionId !== session.id || !detail.message) return;
-            setMessages(prev => (
-                prev.some(item => item.id === detail.message!.id)
-                    ? prev
-                    : [...prev, detail.message!]
-            ));
-        };
         const onFired = (e: Event) => {
             const detail = (e as CustomEvent).detail;
             if (detail?.sessionId === session.id) {
@@ -1551,7 +1542,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             }
         };
         window.addEventListener("followup-started", onStarted);
-        window.addEventListener("followup-message-saved", onMessageSaved);
         window.addEventListener("followup-fired", onFired);
         // 生成中途才进入聊天室会错过 followup-started 事件，
         // 挂载时主动查一次后台生成状态，把「正在输入」补回来
@@ -1560,7 +1550,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
         return () => {
             window.removeEventListener("followup-started", onStarted);
-            window.removeEventListener("followup-message-saved", onMessageSaved);
             window.removeEventListener("followup-fired", onFired);
         };
     }, [session.id, syncMessagesFromStorage]);
@@ -5624,7 +5613,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             <header className="page-header chat-room-main-pane" data-ui="header">
                 <div className="page-header-safe-area" />
                 <div className="page-header-content">
-                    <button className="page-back-btn" type="button" onClick={onBack} aria-label="返回">
+                    <button className="page-back-btn" type="button" onClick={onBack} aria-label="返回" data-chat-room-back>
                         <ChevronLeft size={24} strokeWidth={1.5} />
                     </button>
                     <span className="page-title" style={{ position: 'relative' }}>

@@ -1177,6 +1177,16 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       const shell = shellRef.current;
       if (!detail || detail.handled || !shell) return;
 
+      const chatRoom = activeApp === "chat" ? shell.querySelector("[data-active-chat-room]") : null;
+      if (chatRoom && !chatRoom.querySelector(".chat-settings-layer")) {
+        const back = chatRoom.querySelector<HTMLButtonElement>("[data-chat-room-back]");
+        if (back) {
+          detail.handled = true;
+          back.click();
+          return;
+        }
+      }
+
       // Cached pages may still be mounted. Only invoke a control that is currently
       // reachable on screen, starting with the most recently rendered layer.
       const controls = shell.querySelectorAll<HTMLButtonElement>(

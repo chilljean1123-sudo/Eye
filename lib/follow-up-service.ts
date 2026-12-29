@@ -36,6 +36,7 @@ import { getStatusRegionConfig, isCustomStatusRegionActive } from "./chat-status
 import { isKnownStickerLabel } from "./sticker-data";
 import { loadCharacters } from "./character-storage";
 import { bgSetInterval, bgSetTimeout } from "./bg-timer";
+import { calculateChatTypingDelayMs } from "./chat-typing-speed";
 import { dispatchChatMessageNotice } from "./chat-notification-events";
 import { settleShoppingPaymentRequest } from "./shopping-payment-request";
 import {
@@ -267,15 +268,6 @@ function delay(ms: number): Promise<void> {
     // Worker 定时器：iOS 后台会冻结主线程 setTimeout，逐条弹出的间隔若用它，
     // 多气泡回复的保存流程会卡在后台直到回前台
     return new Promise<void>(resolve => { bgSetTimeout(resolve, ms); });
-}
-
-async function dispatchBackgroundMessagesOneByOne(sessionId: string, messages: ChatMessage[], immediate = false) {
-    for (let index = 0; index < messages.length; index += 1) {
-        if (index > 0 && !immediate) await delay(BACKGROUND_MESSAGE_STAGGER_MS);
-        window.dispatchEvent(new CustomEvent("followup-message-saved", {
-            detail: { sessionId, message: messages[index] },
-        }));
-    }
 }
 
 type BackgroundCompletionRound = {
@@ -1020,7 +1012,6 @@ export async function parseAndSaveResponse(
         return { hasVisible: false, newCount: MAX_FOLLOW_UPS, stateValues };
     }
 
-    const savedMessages: ChatMessage[] = [];
     const imageReplacementTasks: Promise<unknown>[] = [];
     let metaIdx = filteredParts.findIndex(canCarryFollowUpPanel);
     if (metaIdx === -1 && (statusPanel || innerMonologue || reasoningText || stateValues.length > 0)) {
@@ -1037,7 +1028,7 @@ export async function parseAndSaveResponse(
     };
     const saveShortcutMarkerPair = () => {
         if (!shortcutMarker) return;
-        savedMessages.push(pushChatMessage({
+        pushChatMessage({
             sessionId,
             role: "assistant",
             content: shortcutMarker.text,
@@ -1046,18 +1037,27 @@ export async function parseAndSaveResponse(
             responseBatchId,
             senderCharacterId: options?.senderCharacterId,
             senderName: options?.senderName,
-        }));
-        savedMessages.push(pushChatMessage({
+        });
+        pushChatMessage({
             sessionId,
             role: "system",
             content: `发出快捷动作「${shortcutMarker.name}」`,
             createdAt: nextCreatedAt(),
             mediaType: "tool_notice",
-        }));
+        });
     };
     for (let i = 0; i < filteredParts.length; i++) {
-        if (i === markerPartIdx) saveShortcutMarkerPair();
         const generatedPart = buildGeneratedFollowUpImageMessage(filteredParts[i]);
+        if (!options?.silent) {
+            const waitMs = sess?.typingSpeed?.customEnabled
+                ? calculateChatTypingDelayMs(sess.typingSpeed, generatedPart.content || generatedPart.mediaData?.label || "消息", { hasPreviousMessage: i > 0 })
+                : (i > 0 ? BACKGROUND_MESSAGE_STAGGER_MS : 0);
+            if (waitMs > 0) await delay(waitMs);
+            if (cancelledBackgroundSessions.has(sessionId)) {
+                return { hasVisible: i > 0, newCount: currentCount, stateValues };
+            }
+        }
+        if (i === markerPartIdx) saveShortcutMarkerPair();
         const createdAt = nextCreatedAt();
         const saved = pushChatMessage({
             sessionId,
@@ -1088,17 +1088,14 @@ export async function parseAndSaveResponse(
                     }),
             );
         }
-        savedMessages.push(saved);
     }
     if (markerPartIdx >= filteredParts.length) saveShortcutMarkerPair();
 
-    await dispatchBackgroundMessagesOneByOne(sessionId, savedMessages, options?.silent === true);
     if (imageReplacementTasks.length > 0) {
         await Promise.allSettled(imageReplacementTasks);
     }
 
-    // 与聊天室前台切后台时同节奏的双通道提醒：横幅 + 系统弹窗成对、
-    // 按 800ms 逐条发（与气泡逐条弹出同拍；Worker 定时器保证后台锁屏也按节奏到达）
+    // 落库完成后按 800ms 逐条派发横幅与系统通知。
     // 静默模式（回端合并）不再重复提醒——系统推送已经弹过了
     if (filteredParts.length > 0 && options?.silent !== true) {
         const isGroup = sess?.isGroup === true;

@@ -2488,7 +2488,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(r.responseText, getCurrentStateForCharacter(r.characterId));
             const parts = stripInvalidStickerParts(rawParts, r.characterId);
             let attachedState = false;
-            let savedAnyPart = false;
+            let lastSavedPart: ChatMessage | undefined;
             for (const part of parts) {
                 throwIfGenerationStopped(guard);
                 // Filter action types
@@ -2564,13 +2564,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         mediaData: applied.mediaData,
                         responseBatchId,
                         rawResponseText: r.responseText,
+                        responseBatchComplete: false,
                         responseRoundId,
                         editableResponseText,
                         // 系统小字样式不显示面板，不在这里挂载（见 canCarryFoldedPanel）
                         senderCharacterId: r.characterId,
                         senderName: applied.senderName,
                     });
-                    savedAnyPart = true;
+                    lastSavedPart = msg;
                     msgsSetter(prev => [...prev, msg]);
                     continue;
                 }
@@ -2587,13 +2588,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         mediaData: { pokeSender, pokeTarget },
                         responseBatchId,
                         rawResponseText: r.responseText,
+                        responseBatchComplete: false,
                         responseRoundId,
                         editableResponseText,
                         // 系统小字样式不显示面板，不在这里挂载（见 canCarryFoldedPanel）
                         senderCharacterId: r.characterId,
                         senderName: pokeSender,
                     });
-                    savedAnyPart = true;
+                    lastSavedPart = msg;
                     msgsSetter(prev => [...prev, msg]);
                     dispatchChatMessageNotice({
                         sessionId: session.id,
@@ -2614,6 +2616,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     mediaData: part.mediaData,
                     responseBatchId,
                     rawResponseText: r.responseText,
+                    responseBatchComplete: false,
                     responseRoundId,
                     editableResponseText,
                     statusPanel: attachHere && statusPanel ? statusPanel : undefined,
@@ -2629,7 +2632,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 const msg = pushChatMessage(draft);
                 imageReplacementTasks.push(scheduleGeneratedImageReplacement(msg, r.characterId, guard));
                 if (attachHere) attachedState = true;
-                savedAnyPart = true;
+                lastSavedPart = msg;
                 msgsSetter(prev => [...prev, msg]);
                 const body = msg.content.trim()
                     || (msg.mediaType === "media_file" && msg.mediaData?.fileType === "image" && msg.mediaData?.label
@@ -2663,6 +2666,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     senderName: r.characterName,
                 });
                 msgsSetter(prev => [...prev, msg]);
+            } else if (lastSavedPart) {
+                const updated = updateChatMessage(lastSavedPart.id, { responseBatchComplete: true });
+                if (updated) msgsSetter(prev => prev.map(msg => msg.id === updated.id ? updated : msg));
             }
             if (stateValues.length > 0) {
                 currentStateByCharacter.set(r.characterId, stateValues);
@@ -3064,7 +3070,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 });
                 await abortableDelay(delayMs, options?.signal);
                 throwIfGenerationStopped(options);
-                publishVisibleMessage(entry);
+                publishVisibleMessage({
+                    ...entry,
+                    draft: { ...entry.draft, responseBatchComplete: i === messageDrafts.length - 1 },
+                });
             }
         }
         if (imageReplacementTasks.length > 0) {
@@ -5291,7 +5300,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
             const batch = batches.get(batchKey) || [msg];
             const raw = batch[0]?.rawResponseText?.trim();
-            if (!raw) {
+            // Display regexes can turn the full raw response into several bubbles.
+            // Until the final bubble arrives, render only the messages already released.
+            const awaitingParts = batch.every(part => part.responseBatchComplete === false);
+            if (!raw || awaitingParts) {
                 projected.push(...batch);
                 continue;
             }

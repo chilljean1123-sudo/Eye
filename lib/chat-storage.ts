@@ -121,6 +121,7 @@ export type ChatMessage = {
     createdAt: string; // ISO date
     order?: number; // Stable per-session display order
     responseBatchId?: string; // Assistant raw-response batch id
+    responseBatchComplete?: boolean; // false until the last paced bubble has been released
     rawResponseText?: string; // Assistant raw response before parsing/splitting
     responseRoundId?: string; // Group-chat whole-round id shared across all bubbles in one assistant turn
     toolExecutionId?: string; // Links visible tool attachments to their persisted tool result
@@ -1861,7 +1862,7 @@ export async function persistMessageVoiceAudio(
 
 export function updateChatMessage(
     messageId: string,
-    patch: Partial<Pick<ChatMessage, "content" | "mediaType" | "mediaUrl" | "mediaData">>,
+    patch: Partial<Pick<ChatMessage, "content" | "mediaType" | "mediaUrl" | "mediaData" | "responseBatchComplete">>,
 ): ChatMessage | null {
     const idx = _messagesCache.findIndex(m => m.id === messageId);
     if (idx === -1) return null;

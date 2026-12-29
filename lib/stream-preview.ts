@@ -5,6 +5,7 @@
 // 已经剥掉的不会再剥，未闭合的标签残留会在下一批增量到来时随全文重算被清掉。
 
 import { stripTextToolDirectives } from "./text-tool-protocol";
+import { parseOnlineChatResponse } from "./rich-message-parser";
 
 const TOOL_DIRECTIVE_START_RE = /\[[^\]\r\n]*?(?:执行动作|获取指令|获取工具|工具调用)\s*[:：]/;
 const MEDIA_DIRECTIVE_RE = /\[(?:代付请求|音乐分享|语音条|表情包|照片|红包|转账|位置|名片|音乐|礼物)\s*[:：][^\]\r\n]*\]/g;
@@ -35,11 +36,9 @@ export function stripLiteralTexts(text: string, literals: readonly string[]): st
     return result;
 }
 
-/** 按空行把净化后的预览文本切成「一段一条」，与最终解析（parseAIResponse 的
- *  \n\n+ 分段规则）同源：已经出现空行的段落在生成过程中即可定型为独立气泡，
- *  只有最后一段仍在打字。cleanStreamText 已把 3+ 连续换行压成空行，这里直接切。 */
+/** 使用线上聊天的拆泡规则，让流式预览与最终保存的气泡一致。 */
 export function splitStreamPreviewSegments(text: string): string[] {
-    return text.split(/\n\n+/).map(seg => seg.trim()).filter(Boolean);
+    return parseOnlineChatResponse(text, []).parts.map(part => part.content || "📎");
 }
 
 /** 剥掉不在气泡正文里展示的协议标签，保留对话正文（含群聊 [角色名]: 前缀）。

@@ -593,16 +593,31 @@ function parseSegment(segment: string, parts: ParsedMessagePart[]) {
 
 // ── Main parser ──────────────────────────────────────────
 
-export function parseAIResponse(rawText: string, previousState: StateValue[]): ParsedAIResponse {
+export function parseOnlineChatResponse(rawText: string, previousState: StateValue[]): ParsedAIResponse {
+    return parseAIResponse(rawText, previousState, { splitPlainLines: true });
+}
+
+export function parseAIResponse(
+    rawText: string,
+    previousState: StateValue[],
+    { splitPlainLines = false }: { splitPlainLines?: boolean } = {},
+): ParsedAIResponse {
     // 0. FIRST: extract ```html blocks and <style>+HTML before any processing
     const htmlBlockPlaceholders: { placeholder: string; original: string }[] = [];
-    let protected_ = rawText;
+    let protected_ = splitPlainLines ? rawText.replace(/\r\n?/g, "\n") : rawText;
     // Protect ```html...``` blocks
     protected_ = protected_.replace(/```html\s*\n[\s\S]*?```/g, (match) => {
         const placeholder = `\x00HTML_BLOCK_${htmlBlockPlaceholders.length}\x00`;
         htmlBlockPlaceholders.push({ placeholder, original: match });
         return placeholder;
     });
+    if (splitPlainLines) {
+        protected_ = protected_.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*(?=\n|$)|(?![\s\S]))/gm, (match) => {
+            const placeholder = `\x00HTML_BLOCK_${htmlBlockPlaceholders.length}\x00`;
+            htmlBlockPlaceholders.push({ placeholder, original: match });
+            return placeholder;
+        });
+    }
     // Protect <style>...</style> and following HTML until next double-newline + non-HTML,
     // 或者撞上 [/状态栏]、[/内心] 的闭合标签。
     // 闭合标签这一支不能省：AI 按契约在 [状态栏] 里直出 HTML 时，HTML 和闭合标签之间
@@ -661,10 +676,16 @@ export function parseAIResponse(rawText: string, previousState: StateValue[]): P
     //    as an empty bubble after the display layer strips it, and capture the inner
     //    monologue (which then has nowhere to attach). Stripping here makes such a
     //    part empty → filtered out → inner monologue lands on the first real reply.
-    const cleaned = parts.map(p => {
-        if (p.mediaType) return p;
-        const display = stripTextToolDirectives(restore(p.content));
-        return { ...p, content: display };
+    const cleaned = parts.flatMap(p => {
+        if (p.mediaType) return [p];
+        if (!splitPlainLines) return [{ ...p, content: stripTextToolDirectives(restore(p.content)) }];
+        const display = stripTextToolDirectives(p.content);
+        // Keep structured Markdown and HTML together. Only plain chat lines
+        // become separate messages; rich-media payloads were parsed above.
+        const keepTogether = /^(?:[ \t]*(?:[-+*][ \t]+|\d+[.)][ \t]+|>|\|)|[ \t]{4}\S)/m.test(display)
+            || /^[ \t]*<[a-z][\w-]*(?:\s|>)/i.test(display.trimStart());
+        const chunks = keepTogether ? [display] : display.split("\n");
+        return chunks.map(content => ({ ...p, content: restore(content.trim()) }));
     }).filter(p => p.mediaType || !isInvisibleOrWhitespaceOnly(p.content));
 
     return {

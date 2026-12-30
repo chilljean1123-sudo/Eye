@@ -625,6 +625,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     isGenerating: boolean;
     theaterMode: boolean;
     inlineMeeting: boolean;
+    narrationMode: boolean;
+    onToggleNarrationMode: () => void;
     enterToSendEnabled: boolean;
     quotingMessage: ChatMessage | null;
     showEmojiPanel: boolean;
@@ -657,6 +659,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     isGenerating,
     theaterMode,
     inlineMeeting,
+    narrationMode,
+    onToggleNarrationMode,
     enterToSendEnabled,
     quotingMessage,
     showEmojiPanel,
@@ -741,6 +745,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg>, label: "照片墙", onClick: () => onOpenRichModal("photo") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><line x1="7" y1="8" x2="17" y2="8" /><line x1="7" y1="12" x2="14" y2="12" /><line x1="7" y1="16" x2="11" y2="16" /></svg>, label: "文字图片", onClick: () => onOpenRichModal("text_photo") },
         { icon: <AlertCircle size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "系统指令", onClick: () => onOpenRichModal("system_instruction") },
+        { icon: <MessageSquare size={22} strokeWidth={1.5} color={narrationMode ? "var(--c-icon-active)" : "var(--c-text)"} />, label: "旁白", active: narrationMode, onClick: onToggleNarrationMode },
         { icon: <Clapperboard size={22} strokeWidth={1.5} color={theaterMode ? "var(--c-icon-active)" : "var(--c-text)"} />, label: "番外指令模式", active: theaterMode, onClick: onToggleTheaterMode },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M23 7l-7 5 7 5V7z" /><rect x="1" y="5" width="15" height="14" rx="2" ry="2" /></svg>, label: "视频通话", onClick: onStartVideoCall },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>, label: "语音通话", onClick: onStartVoiceCall },
@@ -760,6 +765,19 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
 
     return (
         <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input">
+            {narrationMode && (
+                <div className="chat-quote-bar">
+                    <span className="flex-1 ts-12 text-[var(--c-icon)]" role="status">旁白模式 · 文字将作为旁白发送</span>
+                    <button
+                        type="button"
+                        onClick={onToggleNarrationMode}
+                        className="ui-bare-btn text-[var(--c-icon)] p-[2px]"
+                        aria-label="关闭旁白模式"
+                    >
+                        <X size={16} />
+                    </button>
+                </div>
+            )}
             {theaterMode && (
                 <div className="chat-theater-mode-strip" role="status">
                     <span className="chat-theater-mode-icon" aria-hidden="true">
@@ -833,7 +851,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                 disabled={inputLocked}
                 placeholder={inputLocked
                     ? (isSpectator ? "围观中，你不在这个群里" : `禁言中，剩余${Math.ceil(muteRemainingMs / 60000)}分钟`)
-                    : (inlineMeeting ? "面对面 · 说点什么…" : theaterMode ? "写下番外指令..." : undefined)}
+                    : (narrationMode ? "写下动作、神态或场景…" : inlineMeeting ? "面对面 · 说点什么…" : theaterMode ? "写下番外指令..." : undefined)}
             />
 
             <div className="chat-input-actions">
@@ -1121,6 +1139,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [isGenerating, setIsGenerating] = useState(false);
     const [offlineMode, setOfflineMode] = useState(false);
     const [inlineMeeting, setInlineMeeting] = useState(false);
+    const [narrationMode, setNarrationMode] = useState(false);
     const [showMeetingModes, setShowMeetingModes] = useState(false);
     const [theaterMode, setTheaterMode] = useState(() => kvGet(CHAT_THEATER_MODE_PREFIX + session.id) === "1");
     const [offlineTurns, setOfflineTurns] = useState<ChatOfflineTurn[]>([]);
@@ -1377,7 +1396,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     useChatBottomReserve(
         wrapperRef,
         scrollRef,
-        `${session.id}:${offlineMode}:${isMultiSelectMode}:${showEmojiPanel}:${showStickerPanel}:${showPlusMenu}:${theaterMode}:${!!quotingMessage}`,
+        `${session.id}:${offlineMode}:${isMultiSelectMode}:${showEmojiPanel}:${showStickerPanel}:${showPlusMenu}:${theaterMode}:${narrationMode}:${!!quotingMessage}`,
     );
 
     const selectStoredMessageWindow = useCallback((allMsgs: ChatMessage[]) => {
@@ -1789,6 +1808,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const meetingMode = loadChatMeetingMode(session.id);
         setOfflineMode(meetingMode === "offline");
         setInlineMeeting(meetingMode === "inline");
+        setNarrationMode(false);
         setShowMeetingModes(false);
         setOfflineVisibleCount(OFFLINE_INITIAL_LOAD);
         offlineTextInputRef.current?.clear();
@@ -4041,8 +4061,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         cancelFollowUp(session.id);
 
         // If quoting a message, send as quote type
-        const isQuoting = !!quotingMessage;
-        const quoteData = quotingMessage ? {
+        const isQuoting = !narrationMode && !!quotingMessage;
+        const quoteData = isQuoting && quotingMessage ? {
             quoteMessageId: quotingMessage.id,
             quotePreview: quotingMessage.content.slice(0, 50),
             quoteRole: quotingMessage.role,
@@ -4052,14 +4072,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const commitSendText = (currentText: string) => {
             // 掷骰子：整条消息就是骰子图标时，发骰子气泡（内容仅图标），
             // 点数由系统旁白公布——避免结果挂在 user 消息上被角色模仿格式
-            const diceOnly = !isQuoting && isDiceOnlyMessage(currentText);
+            const diceOnly = !narrationMode && !isQuoting && isDiceOnlyMessage(currentText);
             const diceFace = diceOnly ? rollChatDiceFace() : 0;
 
             const newMsg = pushChatMessage({
                 sessionId: session.id,
                 role: "user",
                 content: currentText,
-                mediaType: diceOnly ? "dice" : isQuoting ? "quote" : undefined,
+                mediaType: narrationMode ? "meeting_narration" : diceOnly ? "dice" : isQuoting ? "quote" : undefined,
                 mediaData: diceOnly ? { diceFace } : isQuoting ? quoteData : undefined,
             });
 
@@ -4205,6 +4225,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         saveChatMeetingMode(session.id, mode);
         setOfflineMode(mode === "offline");
         setInlineMeeting(mode === "inline");
+        setNarrationMode(false);
         setShowMeetingModes(false);
     };
 
@@ -6455,8 +6476,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 	                isGenerating={isGenerating}
 	                theaterMode={theaterMode}
                     inlineMeeting={inlineMeeting}
+                    narrationMode={narrationMode}
+                    onToggleNarrationMode={() => {
+                        setNarrationMode(previous => !previous);
+                        setShowPlusMenu(false);
+                        setQuotingMessage(null);
+                    }}
 	                enterToSendEnabled={enterToSendEnabled}
-	                quotingMessage={quotingMessage}
+	                quotingMessage={narrationMode ? null : quotingMessage}
                 showEmojiPanel={showEmojiPanel}
                 showStickerPanel={showStickerPanel}
                 showPlusMenu={showPlusMenu}

@@ -8,7 +8,7 @@ import { Toggle } from "@/components/ui/form";
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 import type { MemoryEntry, MemoryConfig } from "@/lib/memory-types";
-import { DEFAULT_CORE_MEMORY_PROMPT, DEFAULT_SUMMARIZATION_PROMPT } from "@/lib/memory-types";
+import { DEFAULT_CORE_MEMORY_PROMPT, DEFAULT_SUMMARIZATION_PROMPT, MAX_CHAT_HISTORY_MESSAGE_LIMIT, normalizeChatHistoryMessageLimit } from "@/lib/memory-types";
 import {
     loadMemoryConfig,
     saveMemoryConfig,
@@ -423,6 +423,12 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
         if (!Number.isFinite(value)) return;
         const nextValue = Math.min(200, Math.max(10, Math.round(value)));
         const next = { ...config, summarizationEventInterval: nextValue };
+        setConfig(next);
+        saveMemoryConfig(next);
+    };
+
+    const saveChatHistoryLimit = (value: number) => {
+        const next = { ...config, chatHistoryMessageLimit: normalizeChatHistoryMessageLimit(value) };
         setConfig(next);
         saveMemoryConfig(next);
     };
@@ -1041,14 +1047,24 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                     </div>
                 </div>
 
-                {/* Token budget sliders */}
-                <p className="menu-group-desc mx-2">控制截断量</p>
+                <p className="menu-group-desc mx-2">上下文注入</p>
                 <div className="menu-group">
                     <MemorySettingsSliderItem
                         icon={Users}
                         color={BINDING_ACCENTS.voice}
-                        label="短期记忆+最近上下文"
-                        desc="最多最近 20 轮私聊、朋友圈、群聊与跨应用近期事件共用的截断量"
+                        label="聊天历史条数"
+                        desc="每次请求最多带上当前私聊或群聊的多少条消息。你和角色的每条消息分别计数。"
+                        value={config.chatHistoryMessageLimit}
+                        min={1}
+                        max={MAX_CHAT_HISTORY_MESSAGE_LIMIT}
+                        step={1}
+                        onChange={saveChatHistoryLimit}
+                    />
+                    <MemorySettingsSliderItem
+                        icon={Clock}
+                        color={BINDING_ACCENTS.voice}
+                        label="短期事件预算"
+                        desc="朋友圈、跨应用等最近事件的 Token 预算"
                         value={config.shortTermTokenBudget}
                         min={MEMORY_TOKEN_BUDGET_MIN.shortTermTokenBudget}
                         max={MEMORY_TOKEN_BUDGET_MAX}

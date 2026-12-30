@@ -24,6 +24,7 @@ export type MemoryConfig = {
     summarizationEventInterval: number;     // trigger summarization every N events
     coreSummarizationInterval: number;      // trigger core-memory rebuild every N new long-term memories
     shortTermTokenBudget: number;           // token limit for short-term event log
+    chatHistoryMessageLimit: number;        // recent messages in the current private/group chat
     coreMemoryTokenBudget: number;          // token limit for injected core memories
     longTermTokenBudget: number;            // token limit for injected long-term memories
     summarizationPrompt: string;            // user-editable prompt template for memory summarization
@@ -103,6 +104,14 @@ export const DEFAULT_CORE_MEMORY_PROMPT = `你是一个核心记忆整理助手�
 
 核心记忆总结：`;
 
+export const DEFAULT_CHAT_HISTORY_MESSAGE_LIMIT = 60;
+export const MAX_CHAT_HISTORY_MESSAGE_LIMIT = 500;
+
+export function normalizeChatHistoryMessageLimit(value: unknown): number {
+    if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_CHAT_HISTORY_MESSAGE_LIMIT;
+    return Math.min(MAX_CHAT_HISTORY_MESSAGE_LIMIT, Math.max(1, Math.round(value)));
+}
+
 export const DEFAULT_MEMORY_CONFIG: MemoryConfig = {
     autoSummarizeEnabled: true,
     autoBuildCoreEnabled: true,
@@ -111,6 +120,7 @@ export const DEFAULT_MEMORY_CONFIG: MemoryConfig = {
     summarizationEventInterval: 40,
     coreSummarizationInterval: 5,
     shortTermTokenBudget: 16000,
+    chatHistoryMessageLimit: DEFAULT_CHAT_HISTORY_MESSAGE_LIMIT,
     coreMemoryTokenBudget: 2000,
     longTermTokenBudget: 3000,
     summarizationPrompt: DEFAULT_SUMMARIZATION_PROMPT,

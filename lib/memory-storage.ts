@@ -2,7 +2,7 @@
 // IndexedDB persistence for long-term memory entries + short-term events + localStorage config.
 
 import type { MemoryEntry, MemoryConfig } from "./memory-types";
-import { DEFAULT_MEMORY_CONFIG } from "./memory-types";
+import { DEFAULT_MEMORY_CONFIG, normalizeChatHistoryMessageLimit } from "./memory-types";
 import { kvGet, kvSet, registerKvMigration, registerDynamicPrefix } from "./kv-db";
 import { openIndexedDbAtLeast } from "./idb-open";
 
@@ -188,7 +188,11 @@ export function loadMemoryConfig(): MemoryConfig {
             kvSet(CONFIG_INTERVAL_MIGRATED_KEY, "1");
             kvSet(CONFIG_KEY, JSON.stringify(stored));
         }
-        return { ...DEFAULT_MEMORY_CONFIG, ...stored };
+        return {
+            ...DEFAULT_MEMORY_CONFIG,
+            ...stored,
+            chatHistoryMessageLimit: normalizeChatHistoryMessageLimit(stored.chatHistoryMessageLimit),
+        };
     } catch {
         return { ...DEFAULT_MEMORY_CONFIG };
     }

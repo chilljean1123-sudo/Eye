@@ -9,7 +9,7 @@ import { loadMomentPosts, loadMomentComments } from "./moments-storage";
 import { loadCharacters } from "./character-storage";
 import { resolveUserIdentity } from "./settings-storage";
 import { loadMemoryConfig } from "./memory-storage";
-import type { MemoryConfig } from "./memory-types";
+import { normalizeChatHistoryMessageLimit, type MemoryConfig } from "./memory-types";
 import { estimateTokens } from "./token-counter";
 import { loadStoryProjectionEntries } from "./story-storage";
 import { buildTwoLevelMomentThreads } from "./moments-comment-threading";
@@ -105,21 +105,6 @@ export type UnifiedRecentItem =
         historyIndex: number;
     };
 
-/** 保留当前私聊最近 20 次用户发言及其间所有角色回复；多气泡回复不按气泡数截断。 */
-export function selectRecentChatTurns(history: ChatMessage[], maxUserTurns = 20): ChatMessage[] {
-    let seenUserTurns = 0;
-    let start = 0;
-    for (let i = history.length - 1; i >= 0; i--) {
-        if (history[i].role !== "user") continue;
-        seenUserTurns++;
-        if (seenUserTurns === maxUserTurns) {
-            start = i;
-            break;
-        }
-    }
-    return history.slice(start);
-}
-
 function isPromptHiddenChatMessage(
     msg: Pick<ChatMessage, "mediaType" | "nativeToolResult" | "nativeToolCalls">,
     options?: { includeNativeToolHistory?: boolean },
@@ -130,6 +115,24 @@ function isPromptHiddenChatMessage(
         || (msg.mediaType === "tool_result" && !!msg.nativeToolResult && !options?.includeNativeToolHistory)
         || msg.mediaType === "tool_notice"
         || msg.mediaType === "memory_write_request";
+}
+
+export function selectRecentChatMessages(
+    history: ChatMessage[],
+    limit: number,
+    options?: { includeNativeToolHistory?: boolean },
+): ChatMessage[] {
+    const eligible = history.filter(message => !isPromptHiddenChatMessage(message, options));
+    const count = normalizeChatHistoryMessageLimit(limit);
+    const selected = eligible.slice(-count);
+    if (selected.some(message => message.role === "user")) return selected;
+    // Reserve one slot for the newest user message when the tail is all assistant replies.
+    for (let i = eligible.length - selected.length - 1; i >= 0; i--) {
+        if (eligible[i].role !== "user") continue;
+        selected[0] = eligible[i];
+        break;
+    }
+    return selected;
 }
 
 function renderCharacterMacro(text: string, charName?: string | null): string {
@@ -927,8 +930,8 @@ export function filterTimelineByAllowedSources(
  * Unified interface for all modules to get short-term memory context.
  *
  * Returns `RecentBlock[]` + `truncatedHistory`.
- * All short-term content (timeline entries + history messages) is merged into one
- * timestamped pool and truncated from the oldest until total tokens ≤ shortTermTokenBudget.
+ * Chat history is selected by message count. Timeline events keep a token budget.
+ * Other apps retain their shared timeline/history token budget.
  *
  * For history-style appIds, the current feature's block has empty content because
  * the actual content is the history turns (wrapped by the assembler).
@@ -966,8 +969,9 @@ export function prepareShortTermContext(
 
     const budget = memConfig.shortTermTokenBudget;
     const currentTag = getFeatureTag(appId);
-    const history = appId === "chat"
-        ? selectRecentChatTurns(options?.history ?? [])
+    const useMessageLimit = appId === "chat" || appId === "group_chat";
+    const history = useMessageLimit
+        ? selectRecentChatMessages(options?.history ?? [], memConfig.chatHistoryMessageLimit, options)
         : options?.history ?? [];
     // World-book and vector-memory activation must see the live conversation too.
     // Previously this only scanned the native timeline, so the message the user had
@@ -1124,7 +1128,7 @@ export function prepareShortTermContext(
     }
     for (let i = 0; i < history.length; i++) {
         if (isPromptHiddenChatMessage(history[i], { includeNativeToolHistory: options?.includeNativeToolHistory })) continue;
-        pool.push({ kind: "history", timestamp: history[i].createdAt, tokens: estimateTokens(history[i].content) + 4, msgIdx: i });
+        pool.push({ kind: "history", timestamp: history[i].createdAt, tokens: useMessageLimit ? 0 : estimateTokens(history[i].content) + 4, msgIdx: i });
     }
 
     pool.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
@@ -1146,10 +1150,10 @@ export function prepareShortTermContext(
     // the protected turn itself exceeds the configured budget.
     const survivingEntryIds = new Set<string>();
     const survivingMsgIndices = new Set<number>();
-    for (let i = startIdx; i < pool.length; i++) {
+    for (let i = 0; i < pool.length; i++) {
         const p = pool[i];
-        if (p.kind === "entry") survivingEntryIds.add(p.entryId);
-        else survivingMsgIndices.add(p.msgIdx);
+        if (p.kind === "entry" && i >= startIdx) survivingEntryIds.add(p.entryId);
+        else if (p.kind === "history" && (useMessageLimit || i >= startIdx)) survivingMsgIndices.add(p.msgIdx);
     }
     let latestUserIndex = -1;
     for (let i = history.length - 1; i >= 0; i--) {
@@ -1223,7 +1227,7 @@ function buildNativeTimelineKey(entry: NativeTimelineEntry): string {
 
 export function prepareGroupShortTermContext(
     characterIds: string[],
-    history: ChatMessage[],
+    fullHistory: ChatMessage[],
     options?: {
         userName?: string;
         excludeGroupSessionId?: string;
@@ -1241,6 +1245,7 @@ export function prepareGroupShortTermContext(
     const timelineByKey = new Map<string, NativeTimelineEntry>();
     const timeAware = resolvePromptTimeAware(options?.timeAware);
     const memConfig = loadMemoryConfig();
+    const history = selectRecentChatMessages(fullHistory, memConfig.chatHistoryMessageLimit, options);
     const allowed = memConfig.shortTermAllowedSources ?? {};
 
     for (const characterId of uniqueCharacterIds) {
@@ -1383,7 +1388,7 @@ export function prepareGroupShortTermContext(
         pool.push({
             kind: "history",
             timestamp: history[i].createdAt,
-            tokens: estimateTokens(history[i].content) + 4,
+            tokens: 0,
             msgIdx: i,
         });
     }
@@ -1399,26 +1404,13 @@ export function prepareGroupShortTermContext(
         }
     }
 
-    const survivingMsgIndices = new Set<number>();
-    for (let i = startIdx; i < pool.length; i++) {
-        const item = pool[i];
-        if (item.kind === "history") {
-            survivingMsgIndices.add(item.msgIdx);
-        }
-    }
-    const truncatedHistoryWithOrigIdx = history
-        .map((msg, idx) => ({ msg, idx }))
-        .filter((item) => survivingMsgIndices.has(item.idx));
-    const truncatedHistory = truncatedHistoryWithOrigIdx.map(item => item.msg);
-    const historyIndexMap = new Map<number, number>();
-    truncatedHistoryWithOrigIdx.forEach((item, idx) => {
-        historyIndexMap.set(item.idx, idx);
-    });
+    const truncatedHistory = history;
 
     const unifiedRecentItems: UnifiedRecentItem[] = [];
-    for (let i = startIdx; i < pool.length; i++) {
+    for (let i = 0; i < pool.length; i++) {
         const item = pool[i];
         if (item.kind === "entry") {
+            if (i < startIdx) continue;
             const entry = entryMeta.get(item.entryId);
             if (!entry) continue;
             unifiedRecentItems.push({
@@ -1444,8 +1436,7 @@ export function prepareGroupShortTermContext(
             continue;
         }
 
-        const historyIndex = historyIndexMap.get(item.msgIdx);
-        if (historyIndex === undefined) continue;
+        const historyIndex = item.msgIdx;
         unifiedRecentItems.push({
             kind: "history",
             timestamp: item.timestamp,

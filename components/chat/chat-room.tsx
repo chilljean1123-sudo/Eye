@@ -14,7 +14,7 @@ import { PhotoInputModal, TextPhotoModal, VoiceRecordModal, RedPacketModal, Loca
 import { EmojiPanel, StickerPanel } from "./emoji-panel";
 import { StickerSearchSuggest } from "./sticker-search-suggest";
 import { StateValuesPanel } from "./state-values-panel";
-import { generateChatCompletion, generateOfflineChatCompletion, flattenCompletionResult, ChatEngineError } from "@/lib/chat-engine";
+import { generateChatCompletion, generateOfflineChatCompletion, flattenCompletionResult, ChatEngineError, TruncatedChatReplyError } from "@/lib/chat-engine";
 import { formatOfflineTurnXml as formatOfflineTurnXmlShared, buildOfflinePromptHistory as buildOfflinePromptHistoryShared } from "@/lib/offline-prompt-builder";
 import { getStatusRegionConfig, isCustomStatusRegionActive } from "@/lib/chat-status-region";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
@@ -1141,6 +1141,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [inlineMeeting, setInlineMeeting] = useState(false);
     const [narrationMode, setNarrationMode] = useState(false);
     const [showMeetingModes, setShowMeetingModes] = useState(false);
+    const [truncatedReply, setTruncatedReply] = useState<{ reason: string; retry: () => void } | null>(null);
     const [theaterMode, setTheaterMode] = useState(() => kvGet(CHAT_THEATER_MODE_PREFIX + session.id) === "1");
     const [offlineTurns, setOfflineTurns] = useState<ChatOfflineTurn[]>([]);
     const [offlineVisibleCount, setOfflineVisibleCount] = useState(OFFLINE_INITIAL_LOAD);
@@ -1810,6 +1811,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setInlineMeeting(meetingMode === "inline");
         setNarrationMode(false);
         setShowMeetingModes(false);
+        setTruncatedReply(null);
         setOfflineVisibleCount(OFFLINE_INITIAL_LOAD);
         offlineTextInputRef.current?.clear();
         setPendingOfflineUserText("");
@@ -3415,6 +3417,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             }
         } catch (error: any) {
             if (!isCurrentGeneration() || isAbortLikeError(error)) return;
+            if (error instanceof TruncatedChatReplyError) {
+                setStreamPreview(null);
+                setTruncatedReply({ reason: error.message, retry: () => void runManagedGeneration({ history, errorPrefix, onDecline }) });
+                return;
+            }
             const errorMsg = pushChatMessage({
                 sessionId: session.id,
                 role: "system",
@@ -3959,6 +3966,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             }
         } catch (error: any) {
             if (!isCurrentGeneration() || isAbortLikeError(error)) return;
+            if (error instanceof TruncatedChatReplyError) {
+                setStreamPreview(null);
+                setTruncatedReply({ reason: error.message, retry: () => void triggerAIResponse() });
+                return;
+            }
             const errorMsg = pushChatMessage({
                 sessionId: session.id,
                 role: "system",
@@ -4324,6 +4336,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             } catch (error: any) {
                 if (!isCurrentOfflineRun() || isAbortLikeError(error)) return;
                 offlineTextInputRef.current?.setText(currentText);
+                if (error instanceof TruncatedChatReplyError) {
+                    setTruncatedReply({ reason: error.message, retry: () => {
+                        if (handleOfflineSend(currentText)) offlineTextInputRef.current?.clear();
+                    } });
+                    return;
+                }
                 showChatToast(`线下生成失败: ${error?.message || String(error)}`, 3000);
             } finally {
                 if (!finishOfflineGenerationRun(session.id, offlineRunId)) return;
@@ -4474,6 +4492,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         } catch (error: any) {
             if (!isCurrentOfflineRun() || isAbortLikeError(error)) return;
             offlineTextInputRef.current?.setText(retryInput);
+            if (error instanceof TruncatedChatReplyError) {
+                setTruncatedReply({ reason: error.message, retry: () => {
+                    if (handleOfflineSend(retryInput)) offlineTextInputRef.current?.clear();
+                } });
+                return;
+            }
             showChatToast(`线下重试失败: ${error?.message || String(error)}`, 3000);
         } finally {
             if (!finishOfflineGenerationRun(session.id, offlineRunId)) return;
@@ -6525,6 +6549,19 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             )}
 
             {/* Settings Panel — portaled outside session-scoped CSS, preserves chat room mount */}
+            {truncatedReply && (
+                <ConfirmDialog
+                    title="回复被截断"
+                    message={truncatedReply.reason}
+                    confirmLabel="重 Roll"
+                    cancelLabel="关闭"
+                    onCancel={() => setTruncatedReply(null)}
+                    onConfirm={() => {
+                        setTruncatedReply(null);
+                        truncatedReply.retry();
+                    }}
+                />
+            )}
             {showMeetingModes && (
                 <BottomSheet title="线下模式" onClose={() => setShowMeetingModes(false)}>
                     <div className="chat-meeting-options">

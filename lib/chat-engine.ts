@@ -54,7 +54,7 @@ import {
     type LlmToolDefinition,
 } from "./llm-provider-adapter";
 import { setDebugPromptSnapshot, setLastActualPromptSnapshot, type DebugPromptSnapshot } from "./debug-store";
-import { extractFinishReason } from "./api-helpers";
+import { extractFinishReason, isTruncationFinishReason } from "./api-helpers";
 import { fetchLlmPayload } from "./llm-http";
 import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
@@ -103,6 +103,41 @@ export class ChatEngineError extends Error {
         super(message);
         this.name = "ChatEngineError";
     }
+}
+
+export class TruncatedChatReplyError extends ChatEngineError {
+    constructor(detail: string) {
+        super(detail);
+        this.name = "TruncatedChatReplyError";
+    }
+}
+
+function checkChatReplyFinish(data: unknown): string | undefined {
+    if (!data || typeof data !== "object") return undefined;
+    const chunk = data as Record<string, unknown>;
+    const reason = extractFinishReason(chunk)
+        ?? (chunk.delta as { stop_reason?: string } | undefined)?.stop_reason;
+    if (isTruncationFinishReason(reason)) {
+        throw new TruncatedChatReplyError(`接口报告已达到输出上限（${reason}）。`);
+    }
+    if (chunk.type === "error" || chunk.error) {
+        throw new TruncatedChatReplyError("接口在生成途中返回错误，回复未完成。");
+    }
+    return reason || (chunk.type === "message_stop" ? "message_stop" : undefined);
+}
+
+function checkChatReplyText(text: string): void {
+    // Some compatible endpoints return stop or omit the reason even for incomplete output.
+    const tail = text.trimEnd();
+    const partialState = /(?:^|\n|\])\s*[\[［【][^\[\]［］【】\n:：]{1,24}[:：]\s*[+-]?\d+(?:\.\d*)?\s*$/.test(tail);
+    const protocolTags = /\[(\/?)(状态栏|内心|见面旁白)\]|<(\/?)(content|summary)>/gi;
+    const open = new Set<string>();
+    for (const match of tail.matchAll(protocolTags)) {
+        const tag = (match[2] || match[4]).toLowerCase();
+        if (match[1] || match[3]) open.delete(tag);
+        else open.add(tag);
+    }
+    if (partialState || open.size) throw new TruncatedChatReplyError("回复末尾的状态或正文标签未闭合。");
 }
 
 const LLM_IMAGE_MAX_SIDE = 512;
@@ -737,6 +772,7 @@ async function readSseStream(
     let buffer = "";
     let content = "";
     let rawResponse = "";
+    let ended = false;
     // 时间戳剥离器会一直扣住流尾巴的 64 个字符等括号闭合，流结束才吐出来。
     // 要求"所见即模型所写"的调用方（独家特调）把它整个关掉：增量来一个字出一个字，
     // 否则模型在末尾写机括标记行（〔记〕这类）时，整行都压在扣留窗里，看起来像卡死。
@@ -747,6 +783,7 @@ async function readSseStream(
     // 容错解析：中转把长 JSON 行切开时做碎片重组，不再静默丢增量（见 sse-json.ts）
     const sseParser = createSseJsonParser();
     const handleParsed = async (parsed: unknown) => {
+        if (checkChatReplyFinish(parsed)) ended = true;
         const parts = parseProviderStreamDelta(providerKind, parsed);
         if (parts.reasoning) {
             await callbacks?.onReasoningDelta?.(parts.reasoning);
@@ -760,6 +797,7 @@ async function readSseStream(
         }
     };
     const handleEvent = async (eventText: string) => {
+        if (/^data:\s*\[DONE\]\s*$/m.test(eventText)) ended = true;
         // 原始流只为调试快照保留头部：长输出整条累积会把低内存设备的 WebView 顶爆
         if (rawResponse.length < 65_536) rawResponse += `${eventText}\n`;
         for (const parsed of sseParser.pushEvent(eventText)) {
@@ -785,6 +823,8 @@ async function readSseStream(
         await handleParsed(parsed);
     }
     const finalContent = contentStripper.flush();
+    if ((content || finalContent) && !ended) throw new TruncatedChatReplyError("流式连接提前结束，未收到回复结束信号。");
+    checkChatReplyText(content + finalContent);
     if (finalContent) {
         content += finalContent;
         await callbacks?.onDelta?.(finalContent);
@@ -930,7 +970,7 @@ export async function sendLLMRequestPreferStream(
         }
         return result.content;
     } catch (error) {
-        if (received || options?.signal?.aborted) throw error;
+        if (received || error instanceof TruncatedChatReplyError || options?.signal?.aborted) throw error;
         console.warn("[ChatEngine] 流式请求没有收到内容，退回非流式重试：", error);
         return sendLLMRequest(config, preset, messages, regexes, meta, options);
     }
@@ -1002,7 +1042,9 @@ export async function sendLLMRequest(
         }
 
         const data = await response.json();
+        checkChatReplyFinish(data);
         const parsed = parseProviderResponse(request.providerKind, data);
+        checkChatReplyText(parsed.content || "");
         let rawOutput = parsed.content || "";
 
         if (parsed.reasoning) {
@@ -1181,10 +1223,12 @@ export async function sendLLMToolStreamRequest(
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let ended = false;
         // 容错解析：中转把超长工具参数 JSON 行切开时做碎片重组，
         // 不再因单行 JSON Parse error 杀掉整条流（写 APP 大参数时高发）
         const sseParser = createSseJsonParser();
         const handleParsedDelta = async (data: unknown) => {
+            if (checkChatReplyFinish(data)) ended = true;
             {
                     const delta = parseProviderStreamDelta(request.providerKind, data);
                     if (delta.reasoning) {
@@ -1226,6 +1270,7 @@ export async function sendLLMToolStreamRequest(
             const parsed = parseSseEvents(buffer);
             buffer = parsed.rest;
             for (const event of parsed.events) {
+                if (/^data:\s*\[DONE\]\s*$/m.test(event)) ended = true;
                 if (rawResponse.length < 65_536) rawResponse += `${event}\n`;
                 for (const data of sseParser.pushEvent(event)) {
                     await handleParsedDelta(data);
@@ -1233,7 +1278,9 @@ export async function sendLLMToolStreamRequest(
             }
         }
 
+        buffer += decoder.decode();
         if (buffer.trim()) {
+            if (/^data:\s*\[DONE\]\s*$/m.test(buffer)) ended = true;
             if (rawResponse.length < 65_536) rawResponse += buffer.trim();
             for (const data of sseParser.pushEvent(buffer)) {
                 await handleParsedDelta(data);
@@ -1243,6 +1290,10 @@ export async function sendLLMToolStreamRequest(
             await handleParsedDelta(data);
         }
         const finalContent = contentStripper.flush();
+        if ((content || finalContent || toolDrafts.size) && !ended) {
+            throw new TruncatedChatReplyError("流式连接提前结束，未收到回复结束信号。");
+        }
+        checkChatReplyText(content + finalContent);
         if (finalContent) {
             content += finalContent;
             await callbacks?.onDelta?.(finalContent);
@@ -1326,7 +1377,9 @@ export async function sendLLMToolRequest(
         }
 
         const data = await response.json();
+        checkChatReplyFinish(data);
         const parsed = parseProviderResponse(request.providerKind, data);
+        checkChatReplyText(parsed.content || "");
         let rawOutput = parsed.content || "";
         if (options?.includeReasoning && parsed.reasoning) {
             rawOutput = `<think>\n${parsed.reasoning}\n</think>\n\n${rawOutput}`;
@@ -2279,6 +2332,7 @@ async function generateNativeChatCompletion(
                 );
             }
         } catch (err) {
+            if (err instanceof TruncatedChatReplyError) throw err;
             const errMsg = `⚠️ 回复生成失败: ${err instanceof Error ? err.message : String(err)}`;
             if (parts.length > 0) {
                 throwIfAborted(options?.signal);
@@ -2726,6 +2780,7 @@ async function generateChatCompletionCore(
                 });
             }
         } catch (err) {
+            if (err instanceof TruncatedChatReplyError) throw err;
             const errMsg = `⚠️ 回复生成失败: ${err instanceof Error ? err.message : String(err)}`;
             if (parts.length > 0) {
                 throwIfAborted(options?.signal);

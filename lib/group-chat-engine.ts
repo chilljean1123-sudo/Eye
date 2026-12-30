@@ -15,6 +15,7 @@ import {
     sendLLMToolRequest,
     sendLLMToolStreamRequest,
     ChatEngineError,
+    TruncatedChatReplyError,
     buildMusicLocalMacro,
     buildMusicCloudMacro,
     buildChatBilingualInstruction,
@@ -622,6 +623,7 @@ async function runNativeGroupToolLoop(params: {
                 });
             }
         } catch (err) {
+            if (err instanceof TruncatedChatReplyError) throw err;
             if (finalRawOutput) {
                 throwIfAborted(signal);
                 callbacks?.onToolNotice?.(`⚠️ 回复生成失败: ${err instanceof Error ? err.message : String(err)}`);
@@ -877,6 +879,7 @@ export async function generateGroupChatCompletion(
                 });
             }
         } catch (err) {
+            if (err instanceof TruncatedChatReplyError) throw err;
             if (finalRawOutput) {
                 throwIfAborted(options?.signal);
                 callbacks?.onToolNotice?.(`⚠️ 回复生成失败: ${err instanceof Error ? err.message : String(err)}`);

@@ -70,6 +70,10 @@ const RICH_PATTERNS: {
     build: (m: RegExpMatchArray) => ParsedMessagePart;
 }[] = [
     {
+        regex: /\[见面旁白\]([\s\S]+?)\[\/见面旁白\]/,
+        build: (m) => ({ content: m[1].trim(), mediaType: "meeting_narration" }),
+    },
+    {
         // 3段格式：[红包:金额:个数:留言]
         regex: new RegExp(`\\[红包${C}(\\d+(?:\\.\\d+)?)${C}(\\d+)${C}([^\\]]*)\\]`),
         build: (m) => ({
@@ -662,7 +666,9 @@ export function parseAIResponse(
         .replace(/(\[表情包[：:][^\]]+\])\n\n+/g, "$1\n");
 
     // 3. Split by double newlines (placeholders still in place)
-    const segments = stickerMerged.split(/\n\n+/).map(s => s.trim()).filter(Boolean);
+    const segments = stickerMerged
+        .replace(/\[见面旁白\][\s\S]*?\[\/见面旁白\]/g, block => block.replace(/\n\n+/g, "\n"))
+        .split(/\n\n+/).map(s => s.trim()).filter(Boolean);
 
     // 4. Parse each segment
     const parts: ParsedMessagePart[] = [];

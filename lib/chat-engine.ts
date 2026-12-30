@@ -79,6 +79,7 @@ import { getWeekStartIso } from "./calendar-utils";
 import { buildCharacterTimeContext } from "./character-time";
 import { getPromptTimestampOptionsForTimeContext } from "./prompt-time";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
+import { getChatMeetingInstruction } from "./chat-meeting-mode";
 import { pushApiLog } from "./api-log-store";
 export { getApiLogs, clearApiLogs, type DebugInfo } from "./api-log-store";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
@@ -2004,6 +2005,10 @@ export async function buildChatPromptMessages(
         offlineSummaryTag: preset?.story_summary_tag?.trim() || "summary",
         nativeToolHistory: usesNativeActions,
     });
+    const meetingInstruction = resolvedAppId === "chat" && !isOfflineMode && !promptProfile
+        ? getChatMeetingInstruction(session.id)
+        : "";
+    if (meetingInstruction) llmMessages.push({ role: "system", content: meetingInstruction });
     if (avatarRequest && avatarTool && avatarImages.length && toolsEnabled) {
         llmMessages.push({
             role: "system",

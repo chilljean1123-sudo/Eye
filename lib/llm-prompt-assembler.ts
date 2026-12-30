@@ -1239,6 +1239,8 @@ export function formatRichMediaForHistory(msg: ChatMessage, userName: string, ch
             return `[表情包:${d?.label ?? "表情"}]`;
         case "quote":
             return `[引用:${d?.quotePreview ?? ""}]${msg.content}`;
+        case "meeting_narration":
+            return `[见面旁白]${msg.content}[/见面旁白]`;
         case "music": {
             const artist = d?.musicArtist ? `-${d.musicArtist}` : "";
             return `[音乐:${d?.musicTitle ?? d?.label ?? "未知歌曲"}${artist}]`;

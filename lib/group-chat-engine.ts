@@ -2,6 +2,7 @@
 // Group chat engine: single API call for all characters.
 
 import { ChatSession, ChatMessage, loadChatAppSettings, createResponseBatchId, createResponseRoundId, createToolExecutionId, loadChatSessions, getLatestCharacterStateValues, isSessionStreamingEnabled } from "./chat-storage";
+import { getChatMeetingInstruction } from "./chat-meeting-mode";
 import { extractTextToolDirectiveText } from "./text-tool-protocol";
 import type { ApiConfig, PresetConfig, RegexConfig } from "./settings-types";
 import { loadCharacters } from "./character-storage";
@@ -493,6 +494,15 @@ async function buildGroupChatPromptMessages(
         offlineSummaryTag: preset?.story_summary_tag?.trim() || "summary",
         nativeToolHistory: usesNativeActions,
     });
+    const meetingInstruction = activeAppTags.includes("group_chat") && !isOfflineMode && !promptProfile
+        ? getChatMeetingInstruction(session.id)
+        : "";
+    if (meetingInstruction) {
+        llmMessages.push({
+            role: "system",
+            content: `${meetingInstruction}\n继续使用 [角色名]: 前缀区分各成员的发言段落。旁白放在所属角色的段落里。`,
+        });
+    }
     if (promptProfile?.output === "plain_text") {
         llmMessages.push({
             role: "system",

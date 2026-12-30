@@ -742,6 +742,27 @@
   position: relative;
 }
 
+.chat-meeting-options {
+  display: grid;
+  gap: 10px;
+  padding: 8px 0;
+}
+
+.chat-room-wrapper .chat-meeting-narration {
+  width: fit-content;
+  max-width: 82%;
+  margin: 4px auto;
+  color: var(--c-text);
+  opacity: .72;
+  font-style: italic;
+  font-size: calc(13px * var(--app-text-scale, 1));
+  line-height: 1.65;
+  text-align: center;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
 .chat-offline-toggle.chat-offline-active {
   color: var(--c-text-title);
   opacity: 1;

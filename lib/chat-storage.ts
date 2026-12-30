@@ -14,6 +14,7 @@ import { emitChatPluginEvent, runChatPluginTransformSync } from "./chat-plugin-h
 import { parseAIResponse } from "./rich-message-parser";
 import { extractTextToolDirectiveText } from "./text-tool-protocol";
 import type { ChatTypingSpeedConfig } from "./chat-typing-speed";
+import { loadChatMeetingMode } from "./chat-meeting-mode";
 
 export const DEFAULT_VISION_IMAGE_PROMPT_LIMIT = 1;
 export const MAX_VISION_IMAGE_PROMPT_LIMIT = 20;
@@ -144,6 +145,7 @@ export type ChatMessage = {
         | "memory_write_request"
         | "reading_discuss"
         | "system_instruction"
+        | "meeting_narration"
         | "group_admin_notice"
         | "media_file"
         | `plugin:${string}`; // 聊天插件自定义消息类型（由注册该 kind 的插件渲染气泡）
@@ -311,10 +313,11 @@ export function getMaxToolRounds(): number {
 }
 
 /** 会话是否开启线上流式生成（默认关；按会话独立控制，单聊/群聊都生效） */
-export function isSessionStreamingEnabled(session: Pick<ChatSession, "streamOnline" | "streamOffline" | "typingSpeed"> | null | undefined, online: boolean): boolean {
+export function isSessionStreamingEnabled(session: Pick<ChatSession, "streamOnline" | "streamOffline" | "typingSpeed"> & Partial<Pick<ChatSession, "id">> | null | undefined, online: boolean): boolean {
     if (!session) return false;
     return online
         ? session.typingSpeed?.customEnabled !== true && session.streamOnline === true
+            && (!session.id || loadChatMeetingMode(session.id) !== "inline")
         : session.streamOffline === true;
 }
 

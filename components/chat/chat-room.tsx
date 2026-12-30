@@ -42,7 +42,7 @@ import { VideoCallScreen } from "./video-call-screen";
 import { GroupCallScreen } from "./group-call-screen";
 import { TransferTargetModal } from "./transfer-target-modal";
 import { GiftPickerModal } from "./gift-picker-modal";
-import { ConfirmDialog } from "@/components/ui/modal";
+import { BottomSheet, ConfirmDialog } from "@/components/ui/modal";
 import { deleteWeixinCloudMessagesFromCloud, emitWeixinSyncToast, syncAllWeixinBotRuntimesToCloud } from "@/lib/weixin-cloud-sync";
 import { loadBindingConfig, loadPresets, loadRegexes, resolveBinding, resolveUserIdentity } from "@/lib/settings-storage";
 import { generateGroupChatCompletion, generateGroupOfflineChatCompletion, parseGroupChatResponse, buildEditableGroupRoundText } from "@/lib/group-chat-engine";
@@ -85,6 +85,7 @@ import {
 } from "@/lib/chat-screen-effects";
 import { abortableDelay, throwIfAborted } from "@/lib/abort-utils";
 import { calculateChatTypingDelayMs } from "@/lib/chat-typing-speed";
+import { loadChatMeetingMode, saveChatMeetingMode, type ChatMeetingMode } from "@/lib/chat-meeting-mode";
 import { GROUP_SELF_KEY, canGroupAdminAct, applyGroupAdminAction, buildGroupAdminNoticeText, getGroupMemberDisplayName, getGroupMuteRemainingMs, getGroupRole, isGroupMuted, formatMuteRemainingLabel, resolveGroupMemberKeyByName, type GroupAdminAction } from "@/lib/group-admin";
 import { extractTextToolDirectiveText } from "@/lib/text-tool-protocol";
 import { emitChatPluginEvent, getChatPluginHookBus, runChatPluginTransform } from "@/lib/chat-plugin-hooks";
@@ -103,10 +104,11 @@ const ACTION_MEDIA_TYPES = new Set(["poke", "accept_red_packet", "decline_red_pa
 // 拍一拍/群管理通知/通话留痕渲染成灰色系统小字，没有 💭 面板入口——
 // 状态栏/内心独白/状态值挂上去会被显示层吞掉，挂载时必须跳过它们
 function canCarryFoldedPanel(part: { content?: string; mediaType?: ChatMessage["mediaType"] }): boolean {
-    if (part.mediaType === "poke" || part.mediaType === "group_admin_notice") return false;
+    if (part.mediaType === "poke" || part.mediaType === "group_admin_notice" || part.mediaType === "meeting_narration") return false;
     return !CALL_SYS_RE.test(part.content || "");
 }
 function uiRole(msg: ChatMessage): string {
+    if (msg.mediaType === "meeting_narration") return "system";
     if (msg.role === "system" || ACTION_MEDIA_TYPES.has(msg.mediaType || "")) return "system";
     if (isCallSysMsg(msg)) return "system";
     return msg.role;
@@ -287,7 +289,6 @@ function isHiddenChatFlowMessage(msg: ChatMessage, displayContent?: string): boo
 // ── Background generation tracking ──────────────────────────
 const GENERATING_PREFIX = "chat-generating:";
 const CHAT_BG_COMPLETE = "chat-bg-complete";
-const CHAT_OFFLINE_MODE_PREFIX = "chat-offline-mode:";
 const CHAT_THEATER_MODE_PREFIX = "chat-theater-mode:";
 const GENERATING_LOCK_TTL_MS = 5 * 60 * 1000;
 const OFFLINE_INITIAL_LOAD = 10;
@@ -623,6 +624,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     muteUntilMs: number;
     isGenerating: boolean;
     theaterMode: boolean;
+    inlineMeeting: boolean;
     enterToSendEnabled: boolean;
     quotingMessage: ChatMessage | null;
     showEmojiPanel: boolean;
@@ -654,6 +656,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     muteUntilMs,
     isGenerating,
     theaterMode,
+    inlineMeeting,
     enterToSendEnabled,
     quotingMessage,
     showEmojiPanel,
@@ -830,15 +833,16 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                 disabled={inputLocked}
                 placeholder={inputLocked
                     ? (isSpectator ? "围观中，你不在这个群里" : `禁言中，剩余${Math.ceil(muteRemainingMs / 60000)}分钟`)
-                    : (theaterMode ? "写下番外指令..." : undefined)}
+                    : (inlineMeeting ? "面对面 · 说点什么…" : theaterMode ? "写下番外指令..." : undefined)}
             />
 
             <div className="chat-input-actions">
                 <button
                     onClick={onToggleOfflineMode}
-                    className="ui-bare-btn text-[var(--c-text)] chat-offline-toggle"
-                    aria-label="线下模式"
-                    title="线下模式"
+                    className={`ui-bare-btn text-[var(--c-text)] chat-offline-toggle${inlineMeeting ? " chat-offline-active" : ""}`}
+                    aria-label={inlineMeeting ? "切回线上" : "线下模式"}
+                    aria-pressed={inlineMeeting}
+                    title={inlineMeeting ? "切回线上" : "线下模式"}
                 >
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0Z" />
@@ -1116,6 +1120,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     }, [session.contactId]);
     const [isGenerating, setIsGenerating] = useState(false);
     const [offlineMode, setOfflineMode] = useState(false);
+    const [inlineMeeting, setInlineMeeting] = useState(false);
+    const [showMeetingModes, setShowMeetingModes] = useState(false);
     const [theaterMode, setTheaterMode] = useState(() => kvGet(CHAT_THEATER_MODE_PREFIX + session.id) === "1");
     const [offlineTurns, setOfflineTurns] = useState<ChatOfflineTurn[]>([]);
     const [offlineVisibleCount, setOfflineVisibleCount] = useState(OFFLINE_INITIAL_LOAD);
@@ -1780,7 +1786,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     useEffect(() => {
         setUserIdentity(resolveUserIdentity(session.contactId, "chat"));
         setTransientMessages([]);
-        setOfflineMode(kvGet(CHAT_OFFLINE_MODE_PREFIX + session.id) === "1");
+        const meetingMode = loadChatMeetingMode(session.id);
+        setOfflineMode(meetingMode === "offline");
+        setInlineMeeting(meetingMode === "inline");
+        setShowMeetingModes(false);
         setOfflineVisibleCount(OFFLINE_INITIAL_LOAD);
         offlineTextInputRef.current?.clear();
         setPendingOfflineUserText("");
@@ -4175,7 +4184,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setEditingOfflineContent(role === "user" ? turn.userContent : formatOfflineTurnXml(turn));
     };
 
-    const toggleOfflineMode = () => {
+    const changeMeetingMode = (mode: ChatMeetingMode) => {
         if (!offlineMode && isGenerating) {
             showChatToast("请先等待对方回复");
             return;
@@ -4193,11 +4202,19 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setActiveOfflineTarget(null);
         setOfflineTurns(loadChatOfflineTurns(session.id));
         setOfflineVisibleCount(OFFLINE_INITIAL_LOAD);
-        setOfflineMode(prev => {
-            const next = !prev;
-            kvSet(CHAT_OFFLINE_MODE_PREFIX + session.id, next ? "1" : "0");
-            return next;
-        });
+        saveChatMeetingMode(session.id, mode);
+        setOfflineMode(mode === "offline");
+        setInlineMeeting(mode === "inline");
+        setShowMeetingModes(false);
+    };
+
+    const toggleOfflineMode = () => {
+        if (offlineMode || inlineMeeting) {
+            changeMeetingMode("online");
+        } else {
+            setShowPlusMenu(false);
+            setShowMeetingModes(true);
+        }
     };
 
     const toggleTheaterMode = () => {
@@ -6081,7 +6098,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             ? "chat-system-instruction-card relative cursor-pointer"
                                             : `chat-sys-msg break-all max-w-[90%] relative cursor-pointer${
                                                 // 骰子旁白：等骰子落定再淡入，避免剧透点数
-                                                msg.content.startsWith("🎲 掷出了") && Date.now() - new Date(msg.createdAt).getTime() < 6000
+                                                msg.mediaType === "meeting_narration" ? " chat-meeting-narration"
+                                                : msg.content.startsWith("🎲 掷出了") && Date.now() - new Date(msg.createdAt).getTime() < 6000
                                                     ? " dice-aside-reveal"
                                                     : ""
                                             }`}
@@ -6097,7 +6115,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             />
                                         ) : (
                                             <>
-                                                {msg.mediaType === "poke"
+                                                {msg.mediaType === "meeting_narration" ? bubbleDisplayContent : msg.mediaType === "poke"
                                                     ? (() => {
                                                         const sender = msg.mediaData?.pokeSender || (msg.role === "user" ? "你" : (character?.name || "对方"));
                                                         const target = msg.mediaData?.pokeTarget || (msg.role === "user" ? (character?.name || "对方") : "你");
@@ -6436,6 +6454,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 	                muteUntilMs={session.isGroup && session.groupMutes?.[GROUP_SELF_KEY] ? new Date(session.groupMutes[GROUP_SELF_KEY]).getTime() : 0}
 	                isGenerating={isGenerating}
 	                theaterMode={theaterMode}
+                    inlineMeeting={inlineMeeting}
 	                enterToSendEnabled={enterToSendEnabled}
 	                quotingMessage={quotingMessage}
                 showEmojiPanel={showEmojiPanel}
@@ -6479,6 +6498,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             )}
 
             {/* Settings Panel — portaled outside session-scoped CSS, preserves chat room mount */}
+            {showMeetingModes && (
+                <BottomSheet title="线下模式" onClose={() => setShowMeetingModes(false)}>
+                    <div className="chat-meeting-options">
+                        <button type="button" className="ui-btn ui-btn-soft-action" onClick={() => changeMeetingMode("offline")}>
+                            进入线下页面
+                        </button>
+                        <button type="button" className="ui-btn ui-btn-soft-action" onClick={() => changeMeetingMode("inline")}>
+                            在聊天室面对面
+                        </button>
+                    </div>
+                </BottomSheet>
+            )}
             {showSettings && wrapperRef.current?.parentElement && createPortal(
                 <div className="chat-settings-layer absolute inset-0 z-50">
                     <ChatSettingsPanel

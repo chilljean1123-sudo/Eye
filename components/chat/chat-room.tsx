@@ -37,6 +37,8 @@ import { CustomAppRunner } from "@/components/app-market/custom-app-runner";
 import { CustomAppForegroundBoundary } from "@/components/app-market/custom-app-failure";
 
 import { ChatSettingsPanel } from "./chat-settings-panel";
+import { ChatReplyDraftPanel } from "./chat-reply-drafts";
+import { loadReplyDraftSettings, type ReplyDraft } from "@/lib/chat-reply-drafts";
 import { VoiceCallScreen } from "./voice-call-screen";
 import { VideoCallScreen } from "./video-call-screen";
 import { GroupCallScreen } from "./group-call-screen";
@@ -53,7 +55,7 @@ import { useKeyboardDismissAutoSend } from "@/components/chat/use-keyboard-dismi
 import { cancelBailoutKey } from "@/lib/push-bailout-client";
 import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import type { UserIdentity } from "@/components/settings/user-identity";
-import { AlertCircle, Blocks, Check, Trash2, User, ChevronLeft, ChevronRight, Clapperboard, Clock, Gift, Languages, Loader2, MessageSquare, MoreHorizontal, X } from "lucide-react";
+import { AlertCircle, Blocks, Check, Trash2, User, ChevronLeft, ChevronRight, Clapperboard, Clock, Gift, Languages, Loader2, MessageSquare, MoreHorizontal, Sparkles, X } from "lucide-react";
 import { setDebugChatState } from "@/lib/debug-store";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { setChatActive } from "@/lib/music-action-queue";
@@ -625,6 +627,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     isGenerating: boolean;
     theaterMode: boolean;
     inlineMeeting: boolean;
+    replyDraftPanel?: React.ReactNode;
+    onRequestReplyDrafts?: () => void;
     narrationMode: boolean;
     onToggleNarrationMode: () => void;
     enterToSendEnabled: boolean;
@@ -659,6 +663,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     isGenerating,
     theaterMode,
     inlineMeeting,
+    replyDraftPanel,
+    onRequestReplyDrafts,
     narrationMode,
     onToggleNarrationMode,
     enterToSendEnabled,
@@ -745,6 +751,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg>, label: "照片墙", onClick: () => onOpenRichModal("photo") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><line x1="7" y1="8" x2="17" y2="8" /><line x1="7" y1="12" x2="14" y2="12" /><line x1="7" y1="16" x2="11" y2="16" /></svg>, label: "文字图片", onClick: () => onOpenRichModal("text_photo") },
         { icon: <AlertCircle size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "系统指令", onClick: () => onOpenRichModal("system_instruction") },
+        ...(onRequestReplyDrafts ? [{ icon: <Sparkles size={22} strokeWidth={1.5} />, label: "AI 帮我回复", onClick: onRequestReplyDrafts }] : []),
         { icon: <MessageSquare size={22} strokeWidth={1.5} color={narrationMode ? "var(--c-icon-active)" : "var(--c-text)"} />, label: "旁白", active: narrationMode, onClick: onToggleNarrationMode },
         { icon: <Clapperboard size={22} strokeWidth={1.5} color={theaterMode ? "var(--c-icon-active)" : "var(--c-text)"} />, label: "番外指令模式", active: theaterMode, onClick: onToggleTheaterMode },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M23 7l-7 5 7 5V7z" /><rect x="1" y="5" width="15" height="14" rx="2" ry="2" /></svg>, label: "视频通话", onClick: onStartVideoCall },
@@ -765,6 +772,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
 
     return (
         <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input">
+            {replyDraftPanel}
             {narrationMode && (
                 <div className="chat-quote-bar">
                     <span className="flex-1 ts-12 text-[var(--c-icon)]" role="status">旁白模式 · 文字将作为旁白发送</span>
@@ -958,6 +966,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
 }));
 
 const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
+    replyDraftPanel?: React.ReactNode;
     isOfflineGenerating: boolean;
     isSpectator: boolean;
     showEmojiPanel: boolean;
@@ -968,6 +977,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
     onSendText: (text: string) => boolean;
     onStopGeneration: () => void;
 }>(function OfflineTextInputBar({
+    replyDraftPanel,
     isOfflineGenerating,
     isSpectator,
     showEmojiPanel,
@@ -1037,6 +1047,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
 
     return (
         <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input">
+            {replyDraftPanel}
             <textarea
                 ref={textareaRef}
                 rows={1}
@@ -1140,6 +1151,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [offlineMode, setOfflineMode] = useState(false);
     const [inlineMeeting, setInlineMeeting] = useState(false);
     const [narrationMode, setNarrationMode] = useState(false);
+    const [replyDraftRequest, setReplyDraftRequest] = useState(0);
     const [showMeetingModes, setShowMeetingModes] = useState(false);
     const [truncatedReply, setTruncatedReply] = useState<{ reason: string; retry: () => void } | null>(null);
     const [theaterMode, setTheaterMode] = useState(() => kvGet(CHAT_THEATER_MODE_PREFIX + session.id) === "1");
@@ -5666,6 +5678,50 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // 单聊语音/视频通话改为在下方主返回内联渲染（而非提前 return），
     // 这样缩小为悬浮窗时聊天页与通话组件可以同时挂载，通话状态（计时/字幕）不会丢失。
 
+    const replyDraftSettings = loadReplyDraftSettings(session.id);
+    let replyDraftPanel: React.ReactNode = null;
+    if ((offlineMode || inlineMeeting) && replyDraftSettings.enabled && !showSettings && !session.isSpectator) {
+        const history = messages.filter(message => !message.isRetracted && message.role !== "system"
+            && message.content.trim() && (!message.mediaType || ["meeting_narration", "quote"].includes(message.mediaType)));
+        const lastMessage = history.at(-1);
+        const context = offlineMode
+            ? offlineTurns.slice(-12).map(turn => `用户：${turn.userContent}\n角色：${turn.assistantContent}`)
+            : history.slice(-24).map(message => {
+                const speaker = message.role === "user" ? "用户" : message.senderName || character?.name || "角色";
+                return `${speaker}${message.mediaType === "meeting_narration" ? "（旁白）" : ""}：${message.content}`;
+            });
+        const sendDraft = (draft: ReplyDraft): boolean => {
+            if (!ensureGroupSpeakPermission() || isGeneratingRef.current || isOfflineGenerating) return false;
+            if (offlineMode) {
+                const narration = draft.narration ? `（动作旁白）${draft.narration}` : "";
+                return handleOfflineSend([narration, ...draft.lines].filter(Boolean).join("\n\n"));
+            }
+            cancelFollowUp(session.id);
+            setQuotingMessage(null);
+            const parts = [
+                ...(draft.narration ? [{ content: draft.narration, mediaType: "meeting_narration" as const }] : []),
+                ...draft.lines.map(content => ({ content })),
+            ];
+            const sent = parts.map(part => pushChatMessage({ ...part, role: "user", sessionId: session.id }));
+            setMessages(previous => [...previous, ...sent]);
+            setPendingGenerate(true);
+            void triggerAIResponse();
+            return true;
+        };
+        replyDraftPanel = (
+            <ChatReplyDraftPanel
+                key={`${session.id}:${offlineMode ? "offline" : "inline"}`}
+                session={session}
+                settings={replyDraftSettings}
+                history={context.join("\n\n").slice(-16000)}
+                autoKey={offlineMode ? offlineTurns.at(-1)?.id ?? null : lastMessage?.role === "assistant" ? lastMessage.id : null}
+                manualRequest={replyDraftRequest}
+                disabled={isGenerating || isOfflineGenerating || (session.isGroup && isGroupMuted(session, GROUP_SELF_KEY))}
+                onSend={sendDraft}
+            />
+        );
+    }
+
     const chatRoomBackgroundStyle = bgImageResolved ? {
         backgroundColor: "#fff",
         backgroundImage: `url(${bgImageResolved})`,
@@ -6478,6 +6534,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 <OfflineTextInputBar
                     key={session.id}
                     ref={offlineTextInputRef}
+                    replyDraftPanel={replyDraftPanel}
                     isOfflineGenerating={isOfflineGenerating}
                     isSpectator={!!session.isGroup && !!session.isSpectator}
                     showEmojiPanel={showEmojiPanel}
@@ -6491,6 +6548,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             ) : (
             <ChatTextInputBar
                 ref={chatTextInputRef}
+                replyDraftPanel={replyDraftPanel}
+                onRequestReplyDrafts={replyDraftPanel ? () => {
+                    setShowPlusMenu(false);
+                    setReplyDraftRequest(value => value + 1);
+                } : undefined}
                 characterName={character?.name || "对方"}
                 characterId={session.contactId}
 	                stickerCharacterIds={session.isGroup ? session.participantIds : undefined}

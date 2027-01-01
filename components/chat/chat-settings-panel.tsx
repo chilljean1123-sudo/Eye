@@ -51,6 +51,7 @@ import { ConfirmDialog } from "@/components/ui/modal";
 import { CHAT_SESSION_CSS_EXAMPLE } from "@/lib/css-examples";
 import { Toggle, Input } from "@/components/ui/form";
 import { PageShell } from "@/components/ui/page-shell";
+import { ChatReplyDraftSettingsPage } from "./chat-reply-drafts";
 
 // 自定义状态栏预填模板：微博主页（契约=「状态栏」章节整段正文，含【逻辑】【格式】与包裹要求）
 // 预览用的默认示例数据：契约没有自带示例时兜底，字段与下面的微博模板对应
@@ -419,6 +420,7 @@ export function ChatSettingsPanel({
     const [editingAlias, setEditingAlias] = useState(false);
     const [editingBilingualPrompt, setEditingBilingualPrompt] = useState(false);
     const [editingCSS, setEditingCSS] = useState(false);
+    const [showReplyDraftSettings, setShowReplyDraftSettings] = useState(false);
     const [showScreenEffects, setShowScreenEffects] = useState(false);
     const [showSearch, setShowSearch] = useState(false);
     // TA 的电脑：翻看角色云端电脑（连接了角色电脑才显示入口）
@@ -863,6 +865,11 @@ export function ChatSettingsPanel({
                     <button className="menu-item" onClick={openSearchPanel}>
                         <ChatInfoIcon icon={Search} color={BINDING_ACCENTS.api} />
                         <div className="menu-label-group"><span className="menu-label">查找聊天记录</span></div>
+                        <div className="menu-right"><ChevronRight size={16} /></div>
+                    </button>
+                    <button type="button" className="menu-item" onClick={() => setShowReplyDraftSettings(true)}>
+                        <ChatInfoIcon icon={MessageSquare} color={BINDING_ACCENTS.api} />
+                        <div className="menu-label-group"><span className="menu-label">AI 帮我回复</span></div>
                         <div className="menu-right"><ChevronRight size={16} /></div>
                     </button>
                     {!session.isGroup && isAgentComputerConfigured() && (
@@ -1657,6 +1664,7 @@ export function ChatSettingsPanel({
             )}
 
             {/* Sub-page: Custom CSS */}
+            {showReplyDraftSettings && <ChatReplyDraftSettingsPage sessionId={session.id} onClose={() => setShowReplyDraftSettings(false)} />}
             {editingCSS && (
                 <div style={{ position: "absolute", inset: 0, zIndex: 9999, background: "#ffffff" }}>
                 <div style={{ position: "absolute", inset: 0, background: "var(--c-page-body-bg)" }}>

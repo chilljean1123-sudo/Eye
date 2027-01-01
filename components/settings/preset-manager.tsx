@@ -11,6 +11,7 @@ import {
     UNSUPPORTED_IMPORT_FORMAT,
 } from "@/lib/settings-storage";
 import type { GenerationParameterKey, PresetConfig, Prompt, PromptOrderEntry } from "@/lib/settings-types";
+import { createBuiltinPreset } from "@/lib/builtin-preset";
 import {
     GENERATION_PARAMETER_KEYS,
     resolveEnabledGenerationParameters,
@@ -941,6 +942,34 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
 
     // ── 条目级导入/导出（左滑「替换/导出」+ 底部「添加条目」菜单） ──
     const [addEntryMenuOpen, setAddEntryMenuOpen] = useState(false);
+    const [completionNotice, setCompletionNotice] = useState<{ presetId: string; count: number } | null>(null);
+    const completeBuiltinEntries = (preset: PresetConfig) => {
+        const builtin = createBuiltinPreset();
+        const identifiers = new Set(preset.prompts.map(prompt => prompt.identifier));
+        // Older imports can already have the same history marker under its legacy ID.
+        if (preset.prompts.some(prompt => prompt.marker && prompt.identifier === "chatHistory")) {
+            identifiers.add("shortTermMemory");
+        }
+        const missing = buildDisplayedPrompts(builtin).filter(prompt => !identifiers.has(prompt.identifier));
+        if (missing.length > 0) {
+            const currentOrder = new Map(preset.prompt_order?.map(item => [item.identifier, item.enabled]));
+            const builtinOrder = new Map(builtin.prompt_order?.map(item => [item.identifier, item.enabled]));
+            updatePreset(preset.id, {
+                prompts: [...preset.prompts, ...missing],
+                prompt_order: [
+                    ...buildDisplayedPrompts(preset).map(prompt => ({
+                        identifier: prompt.identifier,
+                        enabled: currentOrder.get(prompt.identifier) ?? prompt.enabled,
+                    })),
+                    ...missing.map(prompt => ({
+                        identifier: prompt.identifier,
+                        enabled: builtinOrder.get(prompt.identifier) ?? prompt.enabled,
+                    })),
+                ],
+            });
+        }
+        setCompletionNotice({ presetId: preset.id, count: missing.length });
+    };
     const entryFileInputRef = useRef<HTMLInputElement>(null);
     const entryImportModeRef = useRef<{ mode: "append" } | { mode: "replace"; identifier: string } | null>(null);
 
@@ -1534,6 +1563,11 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                                         )}
                                     </div>
 
+                                    {completionNotice?.presetId === preset.id && (
+                                        <p className="menu-desc mx-2" role="status">
+                                            {completionNotice.count > 0 ? `已补全 ${completionNotice.count} 条内置条目` : "内置条目已齐全"}
+                                        </p>
+                                    )}
                                     {selectMode && (
                                         <div className="multi-select-float-bar">
                                             <div className="msfb-main">
@@ -2140,6 +2174,18 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                             >
                                 <Upload size={16} /> 从 JSON 文件导入
                             </button>
+                            {!preset.builtIn && (
+                                <button
+                                    type="button"
+                                    className="ui-btn ui-btn-outline w-full"
+                                    onClick={() => {
+                                        setAddEntryMenuOpen(false);
+                                        completeBuiltinEntries(preset);
+                                    }}
+                                >
+                                    <Copy size={16} /> 一键补全内置条目
+                                </button>
+                            )}
                         </div>
                     </BottomSheet>
                 );
